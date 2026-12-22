@@ -122,8 +122,8 @@ private struct ServerSections: View {
             .task { await refreshProcesses() }
         } else {
             PageSection("Load") {
-                if tab.loadIsUnsupported {
-                    Text("Load is shown for Linux servers only.")
+                if let problem = tab.loadProblem {
+                    Text(problem.rawValue)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
                     LabeledContent(tab.isLoggedIn ? "Reading…" : "Waiting for the login…") {

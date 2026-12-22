@@ -412,7 +412,10 @@ final class FileBrowser {
         Task { await load(directory, request: request) }
     }
 
-    func refresh() { navigate(to: displayedPath) }
+    func refresh() {
+        (client as? SFTPClient)?.requests?.forgetRefusals()
+        navigate(to: displayedPath)
+    }
     func goUp() { if let path { navigate(to: RemotePath.parent(of: path)) } }
     func goHome() { navigate(to: nil) }
     func go(to path: String) {

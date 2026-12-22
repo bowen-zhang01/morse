@@ -15,9 +15,9 @@ https://github.com/pkhorenyan/termstead) in December 2026, with its interface
 laid out anew after Apple's Human Interface Guidelines (see "The interface").
 How it connects — `Sources/SSH`, `SFTP`, `S3`, `RDP`, `VNC`, the helpers and the
 engines — is upstream's, all but untouched except for how a connection ends (see
-"Nothing stays connected"), and upstream releases every few
-days, so its work is worth merging: add it as a remote, `git fetch`, merge its
-`main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
+"Nothing stays connected") and for what a server refuses (`ChannelRequests`), and
+upstream releases every few days, so its work is worth merging: add it as a
+remote, `git fetch`, merge its `main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
 `Sources/Window`. Take over what upstream changed in behaviour there, not its
 layout; a new upstream view written with `SBFont` and `Theme` tokens lands on
 the system's type and colors by itself.
@@ -483,7 +483,7 @@ scripts/release.sh 0.2.0
 | `Sources/AboutPanel.swift` | The standard About panel, with links to the website and the source |
 | `scripts/release.sh` | Builds a signed, notarized release with its appcast and cask |
 | `Sources/Model/` | `SessionStore` (the tree and all editing), `Snippet` and `SnippetStore` (`snippets.json`), `Session`, `SessionGroup`, `TreeNode`, row models, drag payloads, sample data, `SessionPersistence`/`SessionStorage` |
-| `Sources/SSH/` | `SSHLaunch` (session → ssh_config), `Connection` (one tab: process + terminal view), `SessionLog` (a tab's output to a file), `NetworkWatch` (whether there is a network, for reconnecting), `ConnectionStore` (the tabs) and `ConnectionStore+Forwarding` (port forwarding: the tunnel connections and each tunnel's state), `TabMemory` (the tabs to reopen at launch), `ServerLoad` (the inspector's CPU, memory, disk and network: the remote script, its parser and `ServerLoadWatch`), `KeychainStore`, `AskpassServer` + `AskpassMatcher`, keyword highlighting, `~/.ssh/config` import |
+| `Sources/SSH/` | `SSHLaunch` (session → ssh_config), `Connection` (one tab: process + terminal view), `ChannelRequests` (what is asked of the server beside the terminal, and what a refusal does), `SessionLog` (a tab's output to a file), `NetworkWatch` (whether there is a network, for reconnecting), `ConnectionStore` (the tabs) and `ConnectionStore+Forwarding` (port forwarding: the tunnel connections and each tunnel's state), `TabMemory` (the tabs to reopen at launch), `ServerLoad` (the inspector's CPU, memory, disk and network: the remote script, its parser and `ServerLoadWatch`), `KeychainStore`, `AskpassServer` + `AskpassMatcher`, keyword highlighting, `~/.ssh/config` import |
 | `Sources/SFTP/` | `FileSource` (what the Files page browses) with `LocalFiles` (this Mac, for a local terminal), `SFTPClient` (`sftp -b` over the tab's connection master), the `ls -la` parser, `FileBrowser` (the Files page's state per tab, transfers, open-and-edit) |
 | `Sources/RDP/` | The app's side of a remote desktop: `RDPDesktop` (one tab's session, its questions, size and clipboard, and `RDPDesktopView`), `RDPEngineConnection` (XPC to the engine), `RDPSocket`, `RDPKeyboard`, `RDPPointer`, `RDPCertificate` and `RDPKnownHosts`, `RDPClipboardFiles` (files copied either way) |
 | `Helpers/Askpass/` | `termstead-askpass`, the `SSH_ASKPASS` helper, installed in `Contents/MacOS` |
@@ -1419,6 +1419,19 @@ These have each cost real time. They are not hypothetical.
   `RequestTTY=no`. A config with a `RemoteCommand` otherwise makes ssh refuse
   the sftp subsystem. The control socket's temporary name adds 17 characters,
   which must still fit the 104-byte socket path limit.
+- **A server may allow the terminal's session and no other** (`MaxSessions 1`).
+  ssh then writes "channel 3: open failed: connect failed: open failed" to its
+  terminal for each channel the app asks for. That was four lines over the prompt
+  after every login: the load, the disks, the terminal's folder, the home folder.
+  Whatever opens a channel over the master tells `ChannelRequests` first, and
+  what came of it after. `SSHTerminalView` takes out as many such lines as there
+  are requests without an answer, and no more: an ssh on the server says the same
+  of its own tunnels. After a refusal with nothing granted before, only "Try
+  Again" asks again. With `MaxSessions 2`, which hardening guides suggest, there
+  is room for one: the disks are asked for once the load is let in, or either
+  might get it. `LogLevel ERROR` for the terminal's ssh would have been one line,
+  but it hides the server's banner as well. Leave it out of a file for
+  `-sb-ssh-prefix` too, or what ssh writes is not there to be seen.
 - **`sftp` quoting**: inside double quotes it takes `*`, `?` and `[`
   literally — escaping them left a real backslash in the name. Only `\` and
   `"` are escaped (`SFTPClient.quote`). The protocol cannot remove a folder

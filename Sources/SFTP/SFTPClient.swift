@@ -6,11 +6,17 @@ enum SFTPError: Error, Equatable, CustomStringConvertible {
     /// The terminal's ssh has not finished logging in, so there is no
     /// connection to share yet.
     case notReady
+    /// The server allows no session on the connection beside those it has.
+    case noSession
     case failed(String)
 
     var description: String {
         switch self {
         case .notReady: "Waiting for the terminal to finish logging in…"
+        case .noSession: """
+            The server allows no further session on this connection, and its files need one. \
+            MaxSessions in its sshd_config sets how many it allows.
+            """
         case .failed(let message): message
         }
     }
@@ -30,6 +36,8 @@ struct SFTPClient: Equatable, Sendable {
     var usesOnlySFTP = false
     var stageJournal: SFTPStageJournal?
     var requiresMaster = false
+    /// Keeps out of the terminal what ssh writes there about a refused channel.
+    var requests: ChannelRequests?
 
     static let executable = "/usr/bin/sftp"
 
@@ -206,8 +214,8 @@ struct SFTPClient: Equatable, Sendable {
           shasum -a 256 < \(file)
         fi
         """
-        let output = try? await Self.execute(executable: SSHLaunch.executable,
-                                             arguments: shellArguments(script), input: nil)
+        let output = try? await execute(executable: SSHLaunch.executable,
+                                        arguments: shellArguments(script), input: nil)
         try Task.checkCancellation()
         guard let digest = output?.split(whereSeparator: \.isWhitespace).first,
               digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -253,9 +261,9 @@ struct SFTPClient: Equatable, Sendable {
             try await discardTransferStage(path)
             return
         }
-        _ = try await Self.execute(executable: SSHLaunch.executable,
-                               arguments: sharedOptions + [alias, "--", "rm", "-rf", "--", Self.shellQuote(path)],
-                               input: nil)
+        _ = try await execute(executable: SSHLaunch.executable,
+                              arguments: sharedOptions + [alias, "--", "rm", "-rf", "--", Self.shellQuote(path)],
+                              input: nil)
     }
 
     func discardTransferStage(_ path: String) async throws {
@@ -296,8 +304,8 @@ struct SFTPClient: Equatable, Sendable {
           [ "$pp" = "$p" ] && [ "$tty" != 0 ] && readlink $d/cwd && break
         done
         """
-        let output = try? await Self.execute(executable: SSHLaunch.executable,
-                                             arguments: shellArguments(script), input: nil)
+        let output = try? await execute(executable: SSHLaunch.executable,
+                                        arguments: shellArguments(script), input: nil)
         let path = output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return path.hasPrefix("/") ? path : nil
     }
@@ -309,13 +317,13 @@ struct SFTPClient: Equatable, Sendable {
     }
 
     func serverProcessSummary() async throws -> String {
-        try await Self.execute(executable: SSHLaunch.executable,
-                               arguments: shellArguments(ServerLoadScript.processText), input: nil)
+        try await execute(executable: SSHLaunch.executable,
+                          arguments: shellArguments(ServerLoadScript.processText), input: nil)
     }
 
     func serverNetworkDetails() async throws -> ServerNetworkDetails? {
-        let output = try await Self.execute(executable: SSHLaunch.executable,
-                                            arguments: shellArguments(ServerLoadScript.networkText), input: nil)
+        let output = try await execute(executable: SSHLaunch.executable,
+                                       arguments: shellArguments(ServerLoadScript.networkText), input: nil)
         return ServerNetworkDetails.parse(output)
     }
 
@@ -343,33 +351,35 @@ struct SFTPClient: Equatable, Sendable {
             throw SFTPError.failed("SFTP paths containing line breaks are unsupported.")
         }
         let batch = commands.joined(separator: "\n") + "\n"
-        return try await Self.executeReportingErrors(executable: Self.executable,
-                                                     arguments: sharedOptions + options + ["-b", "-", alias],
-                                                     input: batch)
+        return try await executeReportingErrors(executable: Self.executable,
+                                                arguments: sharedOptions + options + ["-b", "-", alias],
+                                                input: batch)
     }
 
     /// Runs off the main actor: a listing is quick, but a transfer is not.
-    private static func execute(executable: String, arguments: [String], input: String?) async throws -> String {
+    private func execute(executable: String, arguments: [String], input: String?) async throws -> String {
         try await executeReportingErrors(executable: executable, arguments: arguments, input: input).output
     }
 
-    private static func executeReportingErrors(executable: String, arguments: [String],
-                                               input: String?) async throws -> (output: String, errors: [String]) {
+    private func executeReportingErrors(executable: String, arguments: [String],
+                                        input: String?) async throws -> (output: String, errors: [String]) {
         let cancellation = OperationCancellation()
+        let requests = requests
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             // A transfer can run for minutes; see `BlockingWork`.
             return try await BlockingWork.run {
-                try runBlocking(executable: executable, arguments: arguments, input: input,
-                                cancellation: cancellation)
+                try Self.runBlocking(executable: executable, arguments: arguments, input: input,
+                                     cancellation: cancellation, requests: requests)
             }
         } onCancel: {
             cancellation.cancel()
         }
     }
 
-    private static func runBlocking(executable: String, arguments: [String],
-                                    input: String?, cancellation: OperationCancellation) throws -> (output: String, errors: [String]) {
+    private static func runBlocking(executable: String, arguments: [String], input: String?,
+                                    cancellation: OperationCancellation,
+                                    requests: ChannelRequests?) throws -> (output: String, errors: [String]) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -384,6 +394,7 @@ struct SFTPClient: Equatable, Sendable {
         process.standardOutput = output
         process.standardError = errors
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
+        let request = try requests?.ask()
         try cancellation.start(process)
         defer { cancellation.finished() }
 
@@ -407,7 +418,11 @@ struct SFTPClient: Equatable, Sendable {
 
         let text = String(decoding: outputData, as: UTF8.self)
         let errorText = String(decoding: errorData.get(), as: UTF8.self)
-        guard process.terminationStatus == 0 else { throw error(from: errorText) }
+        let failure = process.terminationStatus == 0 ? nil : error(from: errorText)
+        if let request {
+            requests?.answer(request, failure == .noSession ? .refused : failure == .notReady ? .none : .granted)
+        }
+        if let failure { throw failure }
         let errorLines = errorText.split(whereSeparator: \.isNewline).map(String.init)
             .filter { !$0.hasPrefix("sftp>") && !$0.isEmpty }
         return (text, errorLines)
@@ -441,6 +456,7 @@ struct SFTPClient: Equatable, Sendable {
         let lines = stderr.split(whereSeparator: \.isNewline).map(String.init)
             .filter { !$0.hasPrefix("sftp>") && !$0.isEmpty }
         if lines.contains(where: { $0.contains("Control socket connect") }) { return .notReady }
+        if lines.contains(where: { $0.contains(ChannelRequests.refusal) }) { return .noSession }
         return .failed(lines.last ?? "The server refused the request.")
     }
 

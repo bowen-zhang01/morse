@@ -54,8 +54,10 @@ final class Connection: Identifiable {
     var watchesLoad = false {
         didSet { if watchesLoad != oldValue { updateLoadWatch() } }
     }
+    /// Why there is no load to wait for, once that is known.
+    private(set) var loadProblem: ServerLoadProblem?
     /// The server has no /proc to read; asking again would not change that.
-    private(set) var loadIsUnsupported = false
+    var loadIsUnsupported: Bool { loadProblem == .notLinux }
     @ObservationIgnored private var loadWatch: ServerLoadWatch?
     /// The server's shell has been seen running — see `stopLoadWatchAfterShell`.
     @ObservationIgnored private var hasSeenShell = false
@@ -68,6 +70,8 @@ final class Connection: Identifiable {
     @ObservationIgnored private var relay: ProcessRelay?
     @ObservationIgnored private var workDirectory: URL?
     @ObservationIgnored private var sftpStageJournal: SFTPStageJournal?
+    /// What was asked of the server over this run's connection.
+    @ObservationIgnored private var channelRequests: ChannelRequests?
     @ObservationIgnored private var askpass: AskpassServer?
     @ObservationIgnored private let keychain: KeychainStore
     @ObservationIgnored private var exitWatch: (any DispatchSourceProcess)?
@@ -313,6 +317,9 @@ final class Connection: Identifiable {
         stopLoadWatch()
         serverLoad = nil
         serverLoadHistory.removeAll()
+        if !loadIsUnsupported { loadProblem = nil }
+        channelRequests = ChannelRequests()
+        terminalView.channelRequests = channelRequests
         removeWorkDirectory()
 
         do {
@@ -367,7 +374,7 @@ final class Connection: Identifiable {
         return SFTPClient(configPath: workDirectory.appendingPathComponent("ssh_config").path,
                           controlPath: workDirectory.appendingPathComponent("cm").path,
                           alias: plan.target.alias, usesOnlySFTP: kind == .sftp, stageJournal: sftpStageJournal,
-                          requiresMaster: true)
+                          requiresMaster: true, requests: channelRequests)
     }
 
     /// What the Files panel browses: the server over SFTP, or this Mac for
@@ -809,7 +816,9 @@ final class Connection: Identifiable {
         // An RDP tab's ssh reaches its last jump host, not the desktop's
         // server: its load would have been the bastion's, shown as the
         // desktop's.
-        guard kind == .ssh, watchesLoad, isLoggedIn, state.isRunning, !loadIsUnsupported,
+        // Refused, it may be let in later: the sessions a server allows may all
+        // have been in use. `ChannelRequests` knows when there is no point.
+        guard kind == .ssh, watchesLoad, isLoggedIn, state.isRunning, loadProblem == nil || loadProblem == .refused,
               let client = sftp else {
             stopLoadWatch()
             return
@@ -824,19 +833,20 @@ final class Connection: Identifiable {
             onLoad: { [weak self] load in
                 guard let self else { return }
                 let now = Date()
+                loadProblem = nil
                 serverLoad = load.filling(from: serverLoad)
                 serverLoadHistory.append(.init(time: now, cpu: load.cpu, memory: load.memoryShare,
                                                receive: load.receiveRate, send: load.sendRate))
                 ServerLoad.trimHistory(&serverLoadHistory, endingAt: now)
                 stopLoadWatchAfterShell()
             },
-            onUnsupported: { [weak self] in
-                self?.loadIsUnsupported = true
+            onProblem: { [weak self] problem in
+                self?.loadProblem = problem
                 self?.stopLoadWatch()
             })
         loadWatch = watch
         watch.start(arguments: client.shellArguments(ServerLoadScript.text),
-                    diskArguments: client.shellArguments(ServerLoadScript.diskText))
+                    diskArguments: client.shellArguments(ServerLoadScript.diskText), requests: client.requests)
     }
 
     private func stopLoadWatch() {
@@ -1111,8 +1121,11 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// chunk would be wasted work on text already scrolled past.
     /// Output as it arrives, for the tab's log.
     var onOutput: ((ArraySlice<UInt8>) -> Void)?
+    /// What ssh writes about these is left out, here and in the log.
+    var channelRequests: ChannelRequests?
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
+        let slice = channelRequests?.withoutRefusals(slice) ?? slice
         super.dataReceived(slice: slice)
         onOutput?(slice)
         scheduleHighlight()

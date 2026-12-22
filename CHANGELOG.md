@@ -72,6 +72,12 @@ connects, and what it can do once connected, has not changed.
   `~/.ssh/config` shares connections (`ControlMaster` with `ControlPersist`).
 - `exit` on a Linux server ended the shell and not the connection while its load
   was shown.
+- On a server that allows one session per connection (`MaxSessions 1`), ssh wrote
+  "channel 3: open failed: connect failed: open failed" across the prompt, once
+  for each thing Termstead asked for by itself: the load, the disks, the files.
+  The terminal leaves these lines out, the server is not asked over and over, and
+  the inspector's Status and Files pages say what is missing and why. The load
+  was "Reading…" for ever there, and on a server whose shell cannot read it.
 - A window opened on the display that had the keyboard, not on the one it was
   left on.
 - Save, Rename and Delete Workspace, chosen from the menu bar with Settings in

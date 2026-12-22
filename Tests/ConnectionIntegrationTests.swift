@@ -51,7 +51,7 @@ final class ConnectionIntegrationTests {
     /// - Parameter linux: it answers the scripts that read a server's load, for
     ///   as long as they are asked: this Mac has no /proc.
     private func startServer(passphrase: String = "", sftp: Bool = true, sftpOnly: Bool = false,
-                             linux: Bool = false) async throws {
+                             linux: Bool = false, maxSessions: Int = 10) async throws {
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path("hostkey")])
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", passphrase, "-C", "termstead-test", "-f", path("clientkey")])
         try FileManager.default.copyItem(atPath: path("clientkey.pub"), toPath: path("authorized_keys"))
@@ -79,6 +79,7 @@ final class ConnectionIntegrationTests {
             StrictModes no
             PasswordAuthentication no
             KbdInteractiveAuthentication no
+            MaxSessions \(maxSessions)
             \(sftp ? "Subsystem sftp /usr/libexec/sftp-server" : "")
             \(sftpOnly ? "ForceCommand internal-sftp\nPermitTTY no" : "")
             \(linux ? "ForceCommand /bin/sh \(path("linux.sh"))" : "")
@@ -355,6 +356,158 @@ final class ConnectionIntegrationTests {
         #expect(heard.withLock { $0 })
     }
 
+    /// How often this server refused a session. It says so in its log.
+    private var refusals: Int {
+        let log = (try? String(contentsOfFile: path("sshd.log"), encoding: .utf8)) ?? ""
+        return log.components(separatedBy: "no more sessions").count - 1
+    }
+
+    /// With `MaxSessions 1` the terminal's session is all a connection gets.
+    /// ssh writes a line into the terminal for each channel refused beside it.
+    @Test func aServerWithOneSessionPerConnectionLeavesTheTerminalAlone() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(maxSessions: 1)
+        let (connection, appState, store, log) = try loggingIn(directSession())
+        defer { connection.close() }
+        _ = store
+        connection.watchesLoad = true
+
+        try await awaitCondition(timeout: 20) { log.handled == 1 && connection.loadProblem != nil }
+        #expect(connection.loadProblem == .refused)
+        #expect(appState.inspectorTab == .status)
+        #expect(connection.fileBrowser.problem == SFTPError.noSession.description)
+        #expect(await run("echo still-$((40 + 2))", in: connection, until: "still-42"))
+        let refused = refusals
+        #expect(refused > 0)
+        #expect(!screen(connection).contains("open failed"))
+
+        // Nothing that happens by itself asks again: a tab brought back to the
+        // front, the files shown, a Return that may have changed the folder.
+        connection.watchesLoad = false
+        connection.watchesLoad = true
+        connection.fileBrowser.isShown = true
+        connection.fileBrowser.start()
+        connection.fileBrowser.terminalMayHaveMoved()
+        try await Task.sleep(for: .seconds(1))
+        #expect(refusals == refused)
+        #expect(connection.fileBrowser.problem == SFTPError.noSession.description)
+
+        // "Try Again" does.
+        connection.fileBrowser.refresh()
+        try await awaitCondition(timeout: 5) { refusals > refused && !connection.fileBrowser.isLoading }
+        #expect(await run("echo and-$((50 + 3))", in: connection, until: "and-53"))
+        #expect(!screen(connection).contains("open failed"))
+    }
+
+    /// Its files take a connection of their own: an SFTP session, which has no
+    /// terminal to share it with.
+    @Test func anSFTPSessionNeedsOneSessionAtATime() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(maxSessions: 1)
+        var session = directSession()
+        session.kind = .sftp
+        let domain = "termstead-sftp-inspector-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let (connection, _, store, log) = try loggingIn(session, appState: AppState(defaults: defaults))
+        defer { connection.close() }
+        _ = store
+        try await awaitCondition(timeout: 20) { log.handled == 1 }
+        let browser = connection.fileBrowser
+        await browser.load(directory.path)
+        #expect(browser.problem == nil)
+        #expect(browser.files.contains { $0.name == "hostkey" })
+        #expect(refusals == 0)
+    }
+
+    /// Refused because the others were in use, a channel can be had later.
+    @Test func aServerWithTwoSessionsShowsItsFiles() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(maxSessions: 2)
+        let (connection, _, store, log) = try loggingIn(directSession(), opensFilesAfterLogin: false)
+        defer { connection.close() }
+        _ = store
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        let client = try #require(connection.sftp)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<6 { group.addTask { _ = try? await client.home() } }
+        }
+        #expect(refusals > 0, "six at once were to be too many")
+        await connection.fileBrowser.load(nil)
+        #expect(connection.fileBrowser.problem == nil)
+        #expect(connection.fileBrowser.path != nil)
+        #expect(!screen(connection).contains("open failed"))
+    }
+
+    /// The load as well: it is asked for again when it is next to be shown.
+    @Test func aLoadRefusedOnceIsAskedForAgain() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(maxSessions: 2)
+        let (connection, _, store, log) = try loggingIn(directSession(), opensFilesAfterLogin: false)
+        defer { connection.close() }
+        _ = store
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        let client = try #require(connection.sftp)
+        _ = try await client.home()
+
+        // The server counts a session until its command ends, which `cat` does
+        // with its input.
+        let other = Process(), input = Pipe()
+        other.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
+        other.arguments = client.shellArguments("touch '\(path("in"))'; exec cat")
+        other.standardInput = input
+        try other.run()
+        defer { if other.isRunning { other.terminate() } }
+        try await awaitCondition(timeout: 5) { FileManager.default.fileExists(atPath: path("in")) }
+        connection.watchesLoad = true
+        try await awaitCondition(timeout: 5) { connection.loadProblem != nil }
+        #expect(connection.loadProblem == .refused)
+
+        try input.fileHandleForWriting.close()
+        try await awaitCondition(timeout: 5) { !other.isRunning }
+        connection.watchesLoad = false
+        connection.watchesLoad = true
+        // Let in, it finds a Mac.
+        try await awaitCondition(timeout: 5) { connection.loadProblem != .refused }
+        #expect(connection.loadProblem == .notLinux)
+        #expect(!screen(connection).contains("open failed"))
+    }
+
+    /// With room for one of the two, the load is read and not the disks.
+    @Test func theLoadGoesBeforeTheDisks() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(linux: true, maxSessions: 2)
+        let connection = try await openTab()
+        defer { connection.close() }
+        connection.watchesLoad = true
+        try await awaitCondition(timeout: 10) { connection.serverLoad != nil && refusals > 0 }
+        let read = connection.serverLoadHistory.count
+        try await awaitCondition(timeout: 5) { connection.serverLoadHistory.count > read }
+        #expect(connection.loadProblem == nil)
+        #expect(refusals == 1)
+        #expect(!screen(connection).contains("open failed"))
+    }
+
+    /// A command that says nothing on a server that lets it in: a restricted
+    /// shell, a router. The inspector must not wait for it.
+    @Test func aLoadThatCannotBeReadIsSaid() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        let (connection, _, store, log) = try loggingIn(directSession())
+        defer { connection.close() }
+        _ = store
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        let client = try #require(connection.sftp)
+        for script in ["exit 3", "echo unknown command"] {
+            var problems: [ServerLoadProblem] = []
+            let watch = ServerLoadWatch(onLoad: { _ in }, onProblem: { problems.append($0) })
+            watch.start(arguments: client.shellArguments(script), diskArguments: client.shellArguments("exec sleep 20"),
+                        requests: client.requests)
+            try await awaitCondition(timeout: 5) { !problems.isEmpty }
+            #expect(problems == [.unreadable])
+        }
+    }
+
     @Test func aStalledDiskWatchDoesNotBlockOtherServerMetrics() async throws {
         try await startServer()
         let (connection, _, store, log) = try loggingIn(directSession())
@@ -363,7 +516,7 @@ final class ConnectionIntegrationTests {
         try await awaitCondition(timeout: 20) { log.logins == 1 }
         let client = try #require(connection.sftp)
         var readings: [ServerLoad] = []
-        let watch = ServerLoadWatch(onLoad: { readings.append($0) }, onUnsupported: {})
+        let watch = ServerLoadWatch(onLoad: { readings.append($0) }, onProblem: { _ in })
         defer { watch.stop() }
         watch.start(arguments: client.shellArguments("""
             printf '@stat\ncpu 100 0 0 100\n@mem\nMemTotal: 1024 kB\n@up\n10 0\n@end\n'

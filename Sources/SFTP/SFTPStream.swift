@@ -31,8 +31,10 @@ final class SFTPStream: @unchecked Sendable {
     }
 
     static func connect(_ client: SFTPClient) async throws -> SFTPStream {
+        let request = try client.requests?.ask()
         let stream = try await BlockingWork.run { try SFTPStream(client) }
         try await stream.blocking { try stream.handshake() }
+        if let request { client.requests?.answer(request, .granted) }
         return stream
     }
 

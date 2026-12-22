@@ -573,6 +573,13 @@ enum ServerLoadScript {
     }
 }
 
+/// Why a server's load is not shown, as the inspector says it.
+enum ServerLoadProblem: String {
+    case notLinux = "Load is shown for Linux servers only."
+    case refused = "The server allows no further session on this connection, and reading its load takes one."
+    case unreadable = "The server gave no figures for its load."
+}
+
 /// Runs both samplers over a tab's SSH connection. A stalled disk channel
 /// cannot delay the main samples and its old readings eventually expire.
 ///
@@ -587,25 +594,37 @@ final class ServerLoadWatch {
     private var previous: ServerLoadSample?
     private var disks: (files: [MountedFileSystem], sampledAt: ContinuousClock.Instant)?
     private let onLoad: (ServerLoad) -> Void
-    private let onUnsupported: () -> Void
+    private let onProblem: (ServerLoadProblem) -> Void
 
-    init(onLoad: @escaping (ServerLoad) -> Void, onUnsupported: @escaping () -> Void) {
+    init(onLoad: @escaping (ServerLoad) -> Void, onProblem: @escaping (ServerLoadProblem) -> Void) {
         self.onLoad = onLoad
-        self.onUnsupported = onUnsupported
+        self.onProblem = onProblem
     }
 
     /// - Parameter arguments: ssh's, joining the tab's connection master.
-    func start(arguments: [String], diskArguments: [String]) {
+    func start(arguments: [String], diskArguments: [String], requests: ChannelRequests? = nil) {
         stop()
-        process = launch(arguments: arguments) { $0.receive($1) }
-        if process != nil {
-            diskProcess = launch(arguments: diskArguments) { $0.receiveDisks($1) }
+        do {
+            process = try launch(arguments: arguments, requests: requests, receive: { watch, block in
+                watch.receive(block)
+                // Not both at once: where a server has room for one of them, it is
+                // to be the load, and either may be the first to get there.
+                guard watch.process != nil, watch.diskProcess == nil else { return }
+                watch.diskProcess = try? watch.launch(arguments: diskArguments, requests: requests,
+                                                      receive: { $0.receiveDisks($1) })
+            }, ended: { $0.ended(refused: $1) })
+        } catch {
+            onProblem(error as? SFTPError == .noSession ? .refused : .unreadable)
         }
     }
 
-    private func launch(arguments: [String],
-                        receive: @escaping @MainActor @Sendable (ServerLoadWatch, String) -> Void) -> Process? {
+    /// - Parameter ended: the command is over and all it said has been received.
+    ///   With `true` ssh never got to run it.
+    private func launch(arguments: [String], requests: ChannelRequests?,
+                        receive: @escaping @MainActor @Sendable (ServerLoadWatch, String) -> Void,
+                        ended: @escaping @MainActor @Sendable (ServerLoadWatch, Bool) -> Void = { _, _ in }) throws -> Process {
         let generation = self.generation
+        let request = try requests?.ask()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
         process.arguments = arguments
@@ -614,12 +633,29 @@ final class ServerLoadWatch {
         let output = Pipe()
         process.standardOutput = output
         let blocks = BlockSplitter()
+        let finish: @Sendable (Int32) -> Void = { [weak self] status in
+            // 255 is ssh's own code, and it says nothing on its output.
+            let refused = status == 255 && !blocks.hasOutput
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Stopped from here, ssh ends with 255 as well.
+                    guard let self, self.generation == generation else { return }
+                    if let request { requests?.answer(request, refused ? .refused : .granted) }
+                    ended(self, refused)
+                }
+            }
+        }
+        process.terminationHandler = { process in
+            if let status = blocks.exited(process.terminationStatus) { finish(status) }
+        }
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                if let status = blocks.outputEnded() { finish(status) }
                 return
             }
+            if let request { requests?.answer(request, .granted) }
             for block in blocks.append(data) {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -634,7 +670,7 @@ final class ServerLoadWatch {
             return process
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
-            return nil
+            throw error
         }
     }
 
@@ -654,7 +690,7 @@ final class ServerLoadWatch {
         guard process != nil else { return }
         if block.hasSuffix("\n\(ServerLoadScript.unsupported)\n") || block == "\(ServerLoadScript.unsupported)\n" {
             stop()
-            onUnsupported()
+            onProblem(.notLinux)
             return
         }
         guard let sample = ServerLoadSample.parse(block) else { return }
@@ -666,6 +702,14 @@ final class ServerLoadWatch {
         onLoad(load)
     }
 
+    /// Once there has been a reading, the last one stays, as it does when the
+    /// tab goes to the background.
+    private func ended(refused: Bool) {
+        guard previous == nil else { return }
+        stop()
+        onProblem(refused ? .refused : .unreadable)
+    }
+
     private func receiveDisks(_ block: String) {
         disks = (MountedFileSystem.parseList(block), .now)
     }
@@ -675,9 +719,31 @@ final class ServerLoadWatch {
     private final class BlockSplitter: @unchecked Sendable {
         private var buffer = ""
         private let lock = NSLock()
+        private var sawOutput = false
+        private var outputHasEnded = false
+        private var status: Int32?
+
+        var hasOutput: Bool { lock.withLock { sawOutput } }
+
+        /// The end of the output and that of the process come in either order,
+        /// on queues of their own. Whichever is second gets the exit status.
+        func outputEnded() -> Int32? {
+            lock.withLock {
+                outputHasEnded = true
+                return status
+            }
+        }
+
+        func exited(_ status: Int32) -> Int32? {
+            lock.withLock {
+                self.status = status
+                return outputHasEnded ? status : nil
+            }
+        }
 
         func append(_ data: Data) -> [String] {
             lock.withLock {
+                sawOutput = true
                 buffer += String(decoding: data, as: UTF8.self)
                 var blocks: [String] = []
                 while let end = buffer.range(of: "(?m)^(?:\(ServerLoadScript.blockEnd)|\(ServerLoadScript.unsupported))\n",
