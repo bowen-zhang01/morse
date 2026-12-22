@@ -40,18 +40,18 @@ ProxyJump) comes from OpenSSH, and `SSHLaunch` only writes the config it runs
 with.
 
 **Names.** A person only ever reads Morse: the bundle and its executable, the
-menus, what a window says, the files the app names. That name is written in one
-place, `APP_NAME` in `project.yml`; the scripts take it from there, and the code
-from the bundle (`appName`). Everything else goes on saying Termstead: the bundle
-id `com.pavelkhorenyan.Termstead` (and with it the UserDefaults domain), the
-Keychain service of the same name, the Application Support folder, `.termstead`
-files, `termstead-askpass`, the engines, the Xcode project, targets and Swift
-module. **The data identifiers are fixed from the first release** — renaming any
-of them loses users' sessions, settings or saved passwords — and the rest spares
-every merge from upstream a conflict. Upstream's new texts do say "Termstead":
-`AppNameTests` names each line that has to say `appName`. Development launch
-flags keep their short `-sb-` prefix. The Help menu has no items of its own —
-there is no help book — only macOS's menu search.
+menus, what a window says, the files the app names, the repository on GitHub.
+That name is written in one place, `APP_NAME` in `project.yml`; the scripts take
+it from there, and the code from the bundle (`appName`). Everything else goes on
+saying Termstead: the bundle id `com.pavelkhorenyan.Termstead` (and with it the
+UserDefaults domain), the Keychain service of the same name, the Application
+Support folder, `.termstead` files, `termstead-askpass`, the engines, the Xcode
+project, targets and Swift module. **The data identifiers are fixed from the
+first release** — renaming any of them loses users' sessions, settings or saved
+passwords — and the rest spares every merge from upstream a conflict. Upstream's
+new texts do say "Termstead": `AppNameTests` names each line that has to say
+`appName`. Development launch flags keep their short `-sb-` prefix. The Help
+menu has no items of its own — there is no help book — only macOS's menu search.
 
 ## Build and run
 

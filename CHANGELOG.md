@@ -35,9 +35,9 @@ it can do once connected, has not changed.
 ### Changed
 
 - The app is called Morse and has an icon of its own, as Termstead asks of forks.
-  Sessions, settings and saved passwords stay where they were, and `.termstead`
-  files are still what sessions are exported to. New logs go to
-  `~/Documents/Morse Logs` unless another folder is chosen.
+  Its repository is called that too. Sessions, settings and saved passwords stay
+  where they were, and `.termstead` files are still what sessions are exported
+  to. New logs go to `~/Documents/Morse Logs` unless another folder is chosen.
 - Sidebar, tabs, forms and Settings use macOS's own colors, type and controls,
   with your accent color, and Liquid Glass from macOS 26 on. The eight color
   schemes are the terminal's alone now. The choice made before is kept as the
