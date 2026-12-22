@@ -173,8 +173,11 @@ struct FileBrowserOrderingTests {
         #expect(!summary.reachedLimit)
     }
 
+    /// Long enough for a busy main actor: run in one process, the suites that
+    /// draw windows keep it for ten seconds and more, and at 3 s this gave up
+    /// on two dozen tests that had nothing wrong with them.
     private func wait(_ condition: () async -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(45)
         while !(await condition()) {
             guard Date() < deadline else { throw CancellationError() }
             try await Task.sleep(for: .milliseconds(10))

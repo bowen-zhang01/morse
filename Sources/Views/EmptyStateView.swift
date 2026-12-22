@@ -1,111 +1,74 @@
 import SwiftUI
 
-/// What the terminal column shows on first launch, before any session exists.
+/// What the window shows with nothing open: a field for an address, and the
+/// machines connected to last.
 struct EmptyStateView: View {
-    static let contentWidth: CGFloat = 520
+    static let contentWidth: CGFloat = 440
 
-    @Environment(ThemeStore.self) private var themeStore
     @Environment(\.theme) private var theme
     @Environment(AppState.self) private var appState
     @Environment(ConnectionStore.self) private var connectionStore
+    @Environment(SessionStore.self) private var sessionStore
     @FocusState private var addressFocused: Bool
 
-    /// Only what does something on this screen: with no sessions and no tabs,
-    /// New Tab and Close Tab have nothing to act on. An even count, so the
-    /// two columns end level.
-    private let shortcuts = [
-        ("Quick connect", "⌘K"),
-        ("New session", "⌘N"),
-        ("New group", "⇧⌘N"),
-        ("Local terminal", "⌥⌘T"),
-        ("Sidebar", "⌘B"),
-        ("Settings", "⌘,"),
-    ]
-
     var body: some View {
-        @Bindable var appState = appState
-
-        VStack(alignment: .leading, spacing: 22) {
-            PromptGlyph.view(size: 26, color: theme.accent.color)
-                .frame(width: 52, height: 52)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(theme.accent.tileFill)
-                )
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Connect to a server")
-                    .font(SBFont.ui(26, .semibold))
-                    .kerning(-0.26)
-                    .foregroundStyle(theme.text.color)
-                Text(appState.isSidebarHidden
-                     ? "Type an address to open a terminal, or show the sidebar (⌘B) to pick a session."
-                     : "Type an address or pick a session on the \(themeStore.sidebarSide.rawValue) to open a terminal.")
-                    .font(SBFont.ui(14))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineSpacing(7)
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Connect to a Machine")
+                    .font(.title.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                addressField
             }
 
-            HStack(spacing: 8) {
-                TextField("user@host:22", text: $appState.quickConnect)
-                    .textFieldStyle(.plain)
-                    .font(SBFont.mono(14))
-                    .foregroundStyle(theme.text.color)
-                    .focused($addressFocused)
-                    .onSubmit { connectQuickly() }
-                    .padding(.horizontal, 14)
-                    .frame(height: 42)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(theme.window.color)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(theme.borderStrong.color, lineWidth: 1)
-                            )
-                    )
-                    .accessibilityLabel("Server address")
-
-                Button("Connect") { connectQuickly() }
-                .buttonStyle(PrimaryButtonStyle(theme: theme, height: 42,
-                                                horizontalPadding: 18, fontSize: 14))
-            }
-
-            // This Mac's own shell needs no address: the one way in from
-            // here that asks nothing.
-            Button {
-                connectionStore.openLocalTerminal()
-            } label: {
-                Label("Open a Local Terminal", systemImage: "apple.terminal")
-            }
-            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 34, horizontalPadding: 14,
-                                              fontSize: 13, filled: true))
-            .help("Your Mac's own shell, in a tab (⌥⌘T)")
-            .padding(.top, -8)
-
-            VStack(spacing: 0) {
-                Divider1(theme.border)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 24),
-                                    GridItem(.flexible(), spacing: 24)],
-                          spacing: 8) {
-                    ForEach(shortcuts, id: \.0) { label, key in
-                        HStack {
-                            Text(label)
-                                .font(SBFont.ui(13))
-                                .foregroundStyle(theme.textSecondary.color)
-                            Spacer(minLength: 0)
-                            KeyCap(theme: theme, label: key, fontSize: 12)
-                                .foregroundStyle(theme.text.color)
-                        }
-                        .padding(.top, 10)
-                    }
+            let machines = machines
+            if !machines.sessions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(machines.title)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    MachineGrid(sessions: machines.sessions)
                 }
             }
-            .padding(.top, 6)
+
+            // This Mac's own shell needs no address: the one way in from here
+            // that asks nothing. Saving a machine is the sidebar's.
+            Button("New Local Terminal", systemImage: "apple.terminal") { connectionStore.openLocalTerminal() }
+                .help("Your Mac’s own shell, in a tab (⌥⌘T)")
         }
-        .frame(width: Self.contentWidth)
+        .frame(maxWidth: Self.contentWidth, alignment: .leading)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.terminal.color)
+        .background(theme.window.color)
+        .defaultFocus($addressFocused, true)
         .onChange(of: appState.quickConnectFocusToken) { addressFocused = true }
+    }
+
+    private var addressField: some View {
+        @Bindable var appState = appState
+        let isEmpty = appState.quickConnect.trimmingCharacters(in: .whitespaces).isEmpty
+        return HStack(spacing: 8) {
+            TextField("Address", text: $appState.quickConnect, prompt: Text(verbatim: "user@host:22"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                // A hidden label is still read out in a form, and only there.
+                .accessibilityLabel("Address")
+                .font(.body.monospaced())
+                .focused($addressFocused)
+                .onSubmit { connectQuickly() }
+            Button("Connect") { connectQuickly() }
+                .buttonStyle(.borderedProminent)
+                .disabled(isEmpty)
+        }
+        .controlSize(.large)
+    }
+
+    /// The last ones used; before there are any, the pinned ones, which were
+    /// picked for the same reason.
+    private var machines: (title: String, sessions: [Session]) {
+        let recent = connectionStore.recentSessions(in: sessionStore)
+        if !recent.isEmpty { return ("Recent", recent) }
+        return ("Pinned", Array(sessionStore.pinnedIDs.compactMap(sessionStore.session)
+            .prefix(ConnectionStore.recentLimit)))
     }
 
     /// Host keys are checked by ssh itself: a host it has not seen asks
@@ -113,5 +76,75 @@ struct EmptyStateView: View {
     private func connectQuickly() {
         connectionStore.connect(address: appState.quickConnect)
         appState.quickConnect = ""
+    }
+}
+
+private struct MachineGrid: View {
+    @Environment(\.theme) private var theme
+    @Environment(ConnectionStore.self) private var connectionStore
+    @Environment(SessionStore.self) private var sessionStore
+    var sessions: [Session]
+
+    var body: some View {
+        let index = sessionStore.sessionIndex
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(Array(stride(from: 0, to: sessions.count, by: 2)), id: \.self) { start in
+                GridRow {
+                    button(sessions[start], color: index.colorID[sessions[start].id])
+                    if start + 1 < sessions.count {
+                        button(sessions[start + 1], color: index.colorID[sessions[start + 1].id])
+                    } else {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    }
+                }
+            }
+        }
+    }
+
+    private func button(_ session: Session, color: String?) -> some View {
+        Button {
+            sessionStore.select(session: session.id)
+            connectionStore.connect(sessionID: session.id, in: sessionStore)
+        } label: {
+            HStack(spacing: 10) {
+                MachineTile(symbol: session.icon.symbolName, color: GroupColor.rgb(for: color, on: theme),
+                            status: .idle, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.id).foregroundStyle(theme.text.color)
+                    AddressLine(session: session)
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MachineButtonStyle(theme: theme))
+        .accessibilityLabel("Connect to \(session.id)")
+        .help("Connect to \(session.subtitle)")
+    }
+}
+
+/// A machine to press: a quiet well that answers the pointer and the press.
+private struct MachineButtonStyle: ButtonStyle {
+    var theme: Theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        Well(theme: theme, configuration: configuration)
+    }
+
+    private struct Well: View {
+        var theme: Theme
+        var configuration: Configuration
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .background(configuration.isPressed || hovered ? theme.selectedFill : theme.inset.color,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onHover { hovered = $0 }
+        }
     }
 }

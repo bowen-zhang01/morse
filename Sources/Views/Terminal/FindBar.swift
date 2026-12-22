@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Find in terminal output and scrollback (⌘F).
 ///
-/// SwiftTerm ships a find bar of its own; this one exists because that one
-/// takes its colours from AppKit rather than the theme.
+/// SwiftTerm ships a find bar of its own; this one searches every pane that
+/// takes broadcast input at once, and counts the matches.
 struct FindBar: View {
     @Environment(AppState.self) private var appState
     @Environment(ConnectionStore.self) private var connectionStore
@@ -67,18 +67,14 @@ struct FindBar: View {
         // Broadcast search also shows how many panes have matches.
         let resultWidth: CGFloat = connectionStore.terminalSearchTargets.count > 1 ? 96 : 72
 
-        HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.textMuted.color)
-                .padding(.leading, 8)
-
-            TextField("", text: $appState.findQuery,
-                      prompt: Text(scopeLabel).foregroundStyle(theme.textFaint.color))
+        // The field says "Find" by itself; a magnifying glass beside it took
+        // the room that a pane at its narrowest does not have.
+        HStack(spacing: 6) {
+            TextField(scopeLabel, text: $appState.findQuery)
                 .textFieldStyle(.plain)
-                .font(SBFont.ui(13))
-                .foregroundStyle(theme.text.color)
-                .frame(minWidth: 42, idealWidth: 120, maxWidth: 120)
+                // The field and the count share what is left in halves; more
+                // than half of a narrow pane's would push the bar out of it.
+                .frame(minWidth: 32, idealWidth: 130, maxWidth: 130)
                 .focused($fieldFocused)
                 .onSubmit {
                     // Return searches up, ⇧Return down; `onSubmit` carries no
@@ -92,12 +88,12 @@ struct FindBar: View {
                 .accessibilityLabel(scopeLabel)
 
             Color.clear
-                .frame(minWidth: 28, idealWidth: resultWidth, maxWidth: resultWidth)
+                .frame(minWidth: 24, idealWidth: resultWidth, maxWidth: resultWidth)
                 .frame(height: 22)
                 .overlay(alignment: .trailing) {
                     Text(displayedResult)
-                        .font(SBFont.ui(12).monospacedDigit())
-                        .foregroundStyle((appState.findStatus == .notFound ? theme.ansiRed : theme.textMuted).color)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle((appState.findStatus == .notFound ? theme.danger : theme.textSecondary).color)
                         .lineLimit(1)
                         .allowsTightening(true)
                         .minimumScaleFactor(0.75)
@@ -106,43 +102,40 @@ struct FindBar: View {
                 .accessibilityLabel(resultHelp)
                 .help(resultHelp)
 
-            Button {
-                appState.findCaseSensitive.toggle()
-                appState.clearFindResults()
-            } label: {
-                Text("Aa")
-                    .font(SBFont.ui(12, .semibold))
-                    .foregroundStyle((appState.findCaseSensitive ? theme.onAccent : theme.textSecondary).color)
-                    .frame(width: 26, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(appState.findCaseSensitive ? theme.accent.color : Color.clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("Match case")
-            .accessibilityLabel("Match case")
-            .accessibilityAddTraits(appState.findCaseSensitive ? .isSelected : [])
+            Toggle("Match case", systemImage: "textformat", isOn: Binding(
+                get: { appState.findCaseSensitive },
+                set: { appState.findCaseSensitive = $0; appState.clearFindResults() }))
+                .toggleStyle(.button)
+                // Flat until it is on: a bezel there from the start looked pressed.
+                .buttonStyle(.accessoryBar)
+                .help("Match case")
 
-            iconButton("chevron.up", help: "Find next — older output (Return, ⌘G)") {
-                find(upward: true)
+            ControlGroup {
+                Button("Find Next", systemImage: "chevron.up") { find(upward: true) }
+                    .help("Find next — older output (Return, ⌘G)")
+                Button("Find Previous", systemImage: "chevron.down") { find(upward: false) }
+                    .help("Find previous — newer output (⇧Return, ⇧⌘G)")
             }
-            iconButton("chevron.down", help: "Find previous — newer output (⇧Return, ⇧⌘G)") {
-                find(upward: false)
-            }
-            iconButton("xmark", help: "Close (Esc)") { close() }
-                .padding(.trailing, 4)
+            .fixedSize()
+
+            Button("Close", systemImage: "xmark") { close() }
+                .borderlessIcons()
+                .help("Close (Esc)")
         }
-        .frame(height: 32)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .labelStyle(.iconOnly)
+        .foregroundStyle(theme.text.color)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: 38)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(theme.elevated.color)
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(theme.borderStrong.color, lineWidth: 1)
-        )
+        }
         .task(id: appState.findFocusToken) {
             await Task.yield()
             guard !Task.isCancelled else { return }
@@ -170,17 +163,6 @@ struct FindBar: View {
             guard !Task.isCancelled, appState.isFindOpen, appState.findStatus == .idle else { return }
             appState.previewFind(in: connectionStore.terminalSearchTargets.map(\.terminalView))
         }
-    }
-
-    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 22, height: 24)))
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     private func find(upward: Bool) {

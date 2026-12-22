@@ -27,13 +27,12 @@ struct S3FileCommands: Commands {
     }
 }
 
-/// The sidebar's Files tab: the active tab's server, browsed over SFTP, or
-/// this Mac's disk for a local terminal.
+/// The inspector's Files page: the server of the tab in front, browsed over
+/// SFTP, or this Mac's disk for a local terminal. Beside a tab that is itself
+/// a file browser it shows this Mac, to copy from one to the other.
 struct FilesPanel: View {
-    @Environment(\.theme) private var theme
     @Environment(ConnectionStore.self) private var connectionStore
     @Environment(AppState.self) private var appState
-    var side: ThemeStore.SidebarSide
 
     var body: some View {
         if let connection = connectionStore.active {
@@ -42,65 +41,45 @@ struct FilesPanel: View {
                     FileBrowserView(browser: connection.fileBrowser, title: title)
                         .id(connection.id)
                 } else {
-                    VStack(spacing: 10) {
-                        placeholder("VNC files", connection.fileAccessProblem ??
-                                    "To upload or download files, enable SSH file transfer in this VNC session's settings and enter its SSH login there.")
-                        if connection.fileAccessTitle != nil, connection.fileAccessProblem != nil {
-                            Button("Reconnect File Access") { connection.reconnectFileAccess() }
-                                .buttonStyle(PrimaryButtonStyle(theme: theme, height: 28, horizontalPadding: 12))
-                        }
-                        if let id = connection.sessionID {
-                            Button("Set Up File Transfer…") { appState.route = .sessionSettings(id: id) }
-                                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, fontSize: 12))
-                        }
-                    }
+                    desktopFiles(of: connection)
                 }
             } else if connection.kind.isFileBrowser {
                 let remote = connection.fileBrowser
                 FileBrowserView(browser: appState.localFiles, title: "This Mac",
-                                transfer: .init(title: "Upload to Remote Folder", symbol: side.towardWorkspaceArrow,
+                                transfer: .init(title: "Upload to Remote Folder", symbol: "arrow.left",
                                                 available: connection.isLoggedIn && remote.canUpload) { files in
                     remote.upload(files.map { URL(fileURLWithPath: $0.path) })
                 })
-            } else if connection.kind == .rdp {
-                placeholder("Remote desktop",
-                            "Files are browsed over SFTP, which an RDP session does not have.")
-            } else if connection.kind == .telnet {
-                placeholder("Telnet",
-                            "Files are browsed over SFTP, which a Telnet session does not have.")
+            } else if connection.kind == .rdp || connection.kind == .telnet {
+                unavailable("No Files Here",
+                            "Files are browsed over SFTP, which \(connection.kind == .rdp ? "a remote desktop" : "Telnet") does not have.")
             } else if connection.state.isRunning {
-                if connection.fileBrowser.isLocal {
-                    FileBrowserView(browser: connection.fileBrowser, title: connection.title)
-                        .id(connection.id)
-                } else {
-                    FileBrowserView(browser: connection.fileBrowser, title: connection.title)
-                        .id(connection.id)
-                }
+                FileBrowserView(browser: connection.fileBrowser, title: connection.title)
+                    .id(connection.id)
             } else {
-                placeholder("Not connected",
-                            "Reconnect the tab — press Return in it — to browse its files.")
+                unavailable("Not Connected", "Press Return in the tab to connect again and browse its files.")
             }
         } else {
-            placeholder("No open tab", "Connect to a session to browse its files here.")
+            unavailable("Nothing Connected", "The files of the machine in front appear here.")
         }
     }
 
-    private func placeholder(_ title: String, _ detail: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: "folder")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(theme.textFaint.color)
-            Text(title)
-                .font(SBFont.ui(13, .medium))
-                .foregroundStyle(theme.text.color)
-            Text(detail)
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textMuted.color)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
+    /// A VNC session reaches files over ssh, set up on its own.
+    private func desktopFiles(of connection: Connection) -> some View {
+        EmptyNotice("No File Access", symbol: "folder.badge.questionmark",
+                    detail: connection.fileAccessProblem
+                        ?? "To upload and download files, turn on file access over SSH in this session’s settings.") {
+            if connection.fileAccessTitle != nil, connection.fileAccessProblem != nil {
+                Button("Reconnect") { connection.reconnectFileAccess() }
+            }
+            if let id = connection.sessionID {
+                Button("Session Settings…") { appState.route = .sessionSettings(id: id) }
+            }
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func unavailable(_ title: String, _ detail: String) -> some View {
+        EmptyNotice(title, symbol: "folder", detail: detail)
     }
 }
 
@@ -160,59 +139,6 @@ struct PaneSearchInput: NSViewRepresentable {
     }
 }
 
-/// Register tooltips with AppKit for the custom SwiftUI toolbar controls.
-private struct FileControlHelp: NSViewRepresentable {
-    let text: String
-    var onHover: (Bool) -> Void
-
-    func makeNSView(context: Context) -> TooltipView { TooltipView() }
-
-    func updateNSView(_ view: TooltipView, context: Context) {
-        if view.toolTip != text { view.toolTip = text }
-        view.onHover = onHover
-    }
-
-    final class TooltipView: NSView {
-        var onHover: (Bool) -> Void = { _ in }
-        private var hoverArea: NSTrackingArea?
-
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let hoverArea { removeTrackingArea(hoverArea) }
-            let area = NSTrackingArea(rect: .zero,
-                                      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                      owner: self, userInfo: nil)
-            addTrackingArea(area)
-            hoverArea = area
-        }
-
-        override func mouseEntered(with event: NSEvent) { onHover(true) }
-        override func mouseExited(with event: NSEvent) { onHover(false) }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil { onHover(false) }
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-}
-
-struct FileControlHover: ViewModifier {
-    let help: String
-    @Environment(\.theme) private var theme
-    @State private var isHovered = false
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? theme.selected.color : Color.clear)
-            }
-            .background(FileControlHelp(text: help) { isHovered = $0 })
-    }
-}
-
 struct FileBrowserView: View {
     struct Transfer {
         var title: String
@@ -230,9 +156,6 @@ struct FileBrowserView: View {
     var onFocus: () -> Void = {}
     var defaultListStyle: FileBrowser.ListStyle = .compact
     var searchShortcut = "⌘F"
-
-    private let listOutlineOutset: CGFloat = 3
-    private let panelCornerRadius: CGFloat = 8
 
     @State private var pathText = ""
     @State private var renaming: RemoteFile?
@@ -252,27 +175,23 @@ struct FileBrowserView: View {
     @State private var isRevealingSearchResult = false
     @State private var compactContentWidth: CGFloat = 0
     @FocusState private var listFocused: Bool
+    @Environment(\.controlActiveState) private var windowState
     @FocusState private var searchFocused: Bool
 
     private var browserContent: some View {
         VStack(spacing: 8) {
             toolbar
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 pathField
-                HStack(spacing: 4) {
-                    tool("magnifyingglass", help: "Search Files", isOn: showingSearch,
-                         tooltip: "Search Files (\(searchShortcut))") {
-                        if showingSearch {
-                            onFocus()
-                            closeSearch()
-                        } else {
-                            openSearch()
-                        }
-                    }
-                    .disabled(!browser.canSearchFiles)
-                    viewMenu
-                }
+                Toggle("Search Files", systemImage: "magnifyingglass", isOn: Binding(
+                    get: { showingSearch },
+                    set: { if $0 { openSearch() } else { onFocus(); closeSearch() } }
+                ))
+                .help("Search Files (\(searchShortcut))")
+                .disabled(!browser.canSearchFiles)
+                viewMenu
             }
+            .modifier(FileBarStyle())
             if showingSearch {
                 searchField
             }
@@ -291,9 +210,9 @@ struct FileBrowserView: View {
             if let save = browser.pendingS3Save {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Replace the S3 object with your saved changes?")
-                        .font(SBFont.ui(12, .semibold))
+                        .font(.callout.weight(.semibold))
                     Text(save.uri)
-                        .font(SBFont.mono(11))
+                        .font(.subheadline.monospaced())
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -307,7 +226,7 @@ struct FileBrowserView: View {
                     .controlSize(.small)
                 }
                 .padding(10)
-                .background(theme.chrome.color, in: RoundedRectangle(cornerRadius: 8))
+                .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             // Its own view, so a progress tick re-renders the strip and not
             // the file list above it.
@@ -446,74 +365,54 @@ struct FileBrowserView: View {
     // MARK: - Toolbar and path
 
     private var toolbar: some View {
-        // No gaps: at the sidebar's narrowest the panel has 176pt. With 2pt
-        // gaps the row took 186, and the overflow pushed the tab rail past
-        // the window's edge.
-        HStack(spacing: 0) {
-            tool("arrow.up", help: "Enclosing folder") { browser.goUp() }
+        HStack(spacing: 2) {
+            Button("Enclosing Folder", systemImage: "arrow.up") { browser.goUp() }
+                .help("Enclosing Folder")
                 .disabled(browser.path == nil || browser.path == "/")
-            tool("house", help: "Home folder") { browser.goHome() }
-            tool("arrow.clockwise", help: "Refresh") { browser.refresh() }
+            Button("Home Folder", systemImage: "house") { browser.goHome() }
+                .help("Home Folder")
+            Button("Refresh", systemImage: "arrow.clockwise") { browser.refresh() }
+                .help("Refresh")
             if browser.canFollowTerminal {
-                tool("link", help: browser.followsTerminal
-                        ? "Following the terminal's folder — click to stop"
-                        : "Follow the terminal's folder",
-                     isOn: browser.followsTerminal) {
-                    browser.followsTerminal.toggle()
-                }
+                Toggle("Follow the Terminal’s Folder", systemImage: "link", isOn: $browser.followsTerminal)
+                    .help(browser.followsTerminal ? "Following the terminal’s folder: click to stop"
+                                                  : "Follow the terminal’s folder")
             }
             Spacer(minLength: 4)
             if browser.atBucketList {
-                tool("externaldrive.badge.plus", help: "New bucket", iconOffsetY: 2.5) { creatingBucket = true }
+                Button("New Bucket…", systemImage: "externaldrive.badge.plus") { creatingBucket = true }
+                    .help("New Bucket")
                     .disabled(browser.transferClient == nil || browser.isLoading)
             } else {
-                tool("folder.badge.plus", help: "New folder") {
+                Button("New Folder…", systemImage: "folder.badge.plus") {
                     newName = ""
                     creatingFolder = true
                 }
+                .help("New Folder")
                 .disabled(!browser.canUpload)
             }
-            tool("square.and.arrow.up", help: browser.isLocal ? "Copy files or folders here" : "Upload files or folders") { chooseUploads() }
-                .disabled(!browser.canUpload)
+            Button(browser.isLocal ? "Copy Files Here…" : "Upload Files…", systemImage: "square.and.arrow.up") {
+                chooseUploads()
+            }
+            .help(browser.isLocal ? "Copy files or folders here" : "Upload files or folders")
+            .disabled(!browser.canUpload)
             if let transfer {
-                tool(transfer.symbol, help: transfer.title) { transfer.run(browser.selectedFiles) }
+                Button(transfer.title, systemImage: transfer.symbol) { transfer.run(browser.selectedFiles) }
+                    .help(transfer.title)
                     .disabled(recursiveSearch != nil || !transfer.available || !browser.hasSelectedFiles || browser.atBucketList)
             }
-            tool(browser.showHidden ? "eye" : "eye.slash",
-                 help: browser.showHidden ? "Hide hidden files" : "Show hidden files") {
-                browser.showHidden.toggle()
-            }
         }
-    }
-
-    private func tool(_ symbol: String, help: String, isOn: Bool = false, tooltip: String? = nil,
-                      iconOffsetY: CGFloat = 0, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: isOn ? .semibold : .medium))
-                .foregroundStyle((isOn ? theme.accent : theme.textSecondary).color)
-                .offset(y: iconOffsetY)
-                .frame(width: 24, height: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
-        .modifier(FileControlHover(help: tooltip ?? help))
-        .accessibilityLabel(help)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .modifier(FileBarStyle())
     }
 
     private var pathField: some View {
-        TextField("", text: $pathText, prompt: Text("/path").foregroundStyle(theme.textFaint.color))
-            .textFieldStyle(.plain)
-            .font(SBFont.mono(11.5))
-            .foregroundStyle(theme.text.color)
+        TextField("", text: $pathText, prompt: Text(verbatim: "/path"))
+            .textFieldStyle(.roundedBorder)
+            .font(.callout.monospaced())
+            // The folder's own name is at the end.
+            .truncationMode(.head)
             .onSubmit { browser.go(to: pathText) }
             .accessibilityLabel(browser.isLocal ? "Local folder" : "Remote folder")
-            .padding(.leading, 9 + listOutlineOutset)
-            .padding(.trailing, 8)
-            .frame(height: 28)
-            .background(FieldBackground(theme: theme, cornerRadius: panelCornerRadius))
-            .padding(.horizontal, -listOutlineOutset)
     }
 
     private var searchField: some View {
@@ -542,12 +441,14 @@ struct FileBrowserView: View {
                 }
                 .onSubmit(searchSubfolders)
                 .onExitCommand { closeSearch() }
-            tool("xmark", help: "Close Search") { closeSearch() }
+            Button("Close Search", systemImage: "xmark") { closeSearch() }
+                .borderlessIcons()
+                .help("Close Search")
         }
     }
 
     private var searchSubfoldersButton: some View {
-        Button("Search subfolders ↵", action: searchSubfolders)
+        Button("Search Subfolders", action: searchSubfolders)
             .fixedSize()
             .help("Search this folder and its subfolders (Return)")
             .disabled(!browser.isFilteringByName || browser.transferClient == nil)
@@ -630,6 +531,7 @@ struct FileBrowserView: View {
                 }
             }
             Toggle("Horizontal Scrolling", isOn: $browser.horizontalScrolling)
+            Toggle("Show Hidden Files", isOn: $browser.showHidden)
             if browser.isS3, !browser.atBucketList, let path = browser.path {
                 Divider()
                 Button("Show Deleted Objects…") {
@@ -648,25 +550,10 @@ struct FileBrowserView: View {
                 Text("Descending").tag(false)
             }
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 24)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-            }
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.trailing, 4)
-            .frame(height: 26)
-            .contentShape(Rectangle())
+            Label("File View Options", systemImage: listStyle == .compact ? "list.bullet" : "list.bullet.rectangle")
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .controlSize(.small)
         .fixedSize()
-        .modifier(FileControlHover(help: "File view options"))
-        .accessibilityLabel("File view options")
+        .help("File View Options")
         .accessibilityValue(listStyle.rawValue)
     }
 
@@ -675,8 +562,8 @@ struct FileBrowserView: View {
             compactContentWidth = 0
             return
         }
-        let nameAttributes: [NSAttributedString.Key: Any] = [.font: SBFont.nsUI(12.5)]
-        let sizeAttributes: [NSAttributedString.Key: Any] = [.font: SBFont.nsMono(10.5)]
+        let nameAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.preferredFont(forTextStyle: .body)]
+        let sizeAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.preferredFont(forTextStyle: .subheadline)]
         compactContentWidth = browser.visibleFiles.reduce(CGFloat.zero) { widest, file in
             let nameWidth = (file.name as NSString).size(withAttributes: nameAttributes).width
             let size = file.kind == .file
@@ -786,10 +673,11 @@ struct FileBrowserView: View {
             if browser.visibleFiles.isEmpty { dropTarget() }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous)
-                .strokeBorder(listOutlineColor, lineWidth: 1)
-                .padding(-listOutlineOutset)
-                .opacity(listFocused || dropTargeted ? 1 : 0)
+            // Where a drop would land. Which list has the keyboard shows on
+            // its selected rows, as in the Finder.
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(theme.accent.color, lineWidth: 2)
+                .opacity(dropTargeted ? 1 : 0)
                 .allowsHitTesting(false)
         }
         .contextMenu {
@@ -817,26 +705,26 @@ struct FileBrowserView: View {
                            alignment: field == .size ? .trailing : .leading)
                     .frame(width: width)
                     .overlay(alignment: .trailing) {
-                        SidebarResizeHandle(width: Binding(
+                        ColumnResizeHandle(width: Binding(
                             get: { Double(width) },
                             set: { browser.columnWidths[field] = CGFloat($0) }
                         ), range: columns.resizeRange(for: field), defaultWidth: Double(width),
                         onReset: { browser.columnWidths[field] = nil })
-                            .frame(width: SidebarResizeHandle.grabWidth)
+                            .frame(width: ColumnResizeHandle.grabWidth)
                             .resizeCursor()
                             .background {
                                 Rectangle().fill(theme.borderStrong.color)
                                     .frame(width: 1, height: 12)
                                     .allowsHitTesting(false)
                             }
-                            .offset(x: FileListColumns.spacing / 2 + SidebarResizeHandle.grabWidth / 2)
+                            .offset(x: FileListColumns.spacing / 2 + ColumnResizeHandle.grabWidth / 2)
                     }
             }
         }
         .padding(.horizontal, FileListColumns.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
-        .background(theme.sidebar.color)
+        .background(theme.window.color)
         .overlay(alignment: .bottom) { Divider1(theme.border).allowsHitTesting(false) }
     }
 
@@ -846,13 +734,13 @@ struct FileBrowserView: View {
             browser.sort(by: field)
         } label: {
             HStack(spacing: 4) {
-                Text(title).font(SBFont.ui(11, .semibold)).lineLimit(1)
+                Text(title).font(.subheadline.weight(isActive ? .semibold : .regular)).lineLimit(1)
                 if isActive {
                     Image(systemName: browser.sortAscending ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                 }
             }
-            .foregroundStyle((isActive ? theme.text : theme.textMuted).color)
+            .foregroundStyle((isActive ? theme.text : theme.textSecondary).color)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             .contentShape(Rectangle())
         }
@@ -862,50 +750,37 @@ struct FileBrowserView: View {
         .accessibilityValue(isActive ? (browser.sortAscending ? "Ascending" : "Descending") : "")
     }
 
-    private var listOutlineColor: Color {
-        if theme.id == Theme.sepia.id { return theme.ansiBlue.color }
-        return Color(nsColor: .keyboardFocusIndicatorColor)
-    }
-
     @ViewBuilder
     private var listOverlay: some View {
         if browser.isLoading && browser.files.isEmpty {
             ProgressView().controlSize(.small)
         } else if let problem = browser.problem {
-            VStack(spacing: 8) {
-                Text(problem)
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textMuted.color)
-                    .multilineTextAlignment(.center)
+            EmptyNotice("Can’t Show This Folder", symbol: "exclamationmark.triangle", detail: problem) {
                 Button("Try Again") { browser.refresh() }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, fontSize: 12))
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.sidebar.color)
+            .textSelection(.enabled)
+            .background(theme.window.color)
         } else if browser.visibleFiles.isEmpty && browser.isFilteringByName {
             Text("No matching files or folders")
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textFaint.color)
+                .foregroundStyle(theme.textSecondary.color)
         } else if browser.visibleFiles.isEmpty && browser.path != nil {
             VStack(spacing: 8) {
-                Text(browser.hasHiddenContents ? "This folder contains hidden files" : "Empty folder")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textFaint.color)
-                    .multilineTextAlignment(.center)
+                Text(browser.hasHiddenContents ? "Only hidden files here" : "Empty folder")
+                    .foregroundStyle(theme.textSecondary.color)
                 if browser.hasHiddenContents {
                     Button("Show Hidden Files") { browser.showHidden = true }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, fontSize: 12))
+                        .controlSize(.small)
                 }
             }
         }
     }
 
     private func row(_ file: RemoteFile, columns: FileListColumns?) -> some View {
-        FileRow(file: file, isSelected: browser.selectedPaths.contains(file.path), theme: theme, columns: columns)
+        FileRow(file: file, isSelected: browser.selectedPaths.contains(file.path),
+                hasKeyboard: listFocused && windowState == .key, theme: theme, columns: columns)
             .overlay {
                 if targetedFolder == file.path {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(listOutlineColor, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(theme.accent.color, lineWidth: 2)
                         .allowsHitTesting(false)
                 }
             }
@@ -1077,6 +952,7 @@ enum FileDrop {
 private struct TransferConflictSheet: View {
     let conflict: FileTransferQueue.Conflict
     let queue: FileTransferQueue
+    @Environment(\.theme) private var theme
     @State private var applyToBatch = false
 
     var body: some View {
@@ -1102,7 +978,7 @@ private struct TransferConflictSheet: View {
             .font(.headline)
         Text(conflict.folder)
             .font(.system(.body, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.textSecondary.color)
             .textSelection(.enabled)
         Toggle("Apply to the remaining conflicts in this group", isOn: $applyToBatch)
         HStack {
@@ -1131,7 +1007,7 @@ struct FileActivityStrip: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(browser.activities.allSatisfy(\.isTransfer) ? "Transfers" : "File Operations")
-                        .font(SBFont.ui(11, .semibold))
+                        .font(.subheadline.weight(.semibold))
                     Spacer()
                     if failed.dropFirst().first != nil {
                         Button("Retry Failed") { queue.retry(browser.activities.filter(queue.canRetry).map(\.id)) }
@@ -1247,64 +1123,63 @@ struct FileListColumns {
     }
 
     private static func dividerLimit(visibleWidth: CGFloat, start: CGFloat) -> CGFloat {
-        visibleWidth - start - spacing / 2 - SidebarResizeHandle.grabWidth
+        visibleWidth - start - spacing / 2 - ColumnResizeHandle.grabWidth
     }
 }
 
 private struct FileRow: View {
     var file: RemoteFile
     var isSelected: Bool
+    var hasKeyboard: Bool
     var theme: Theme
     var columns: FileListColumns?
+
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: hasKeyboard) : theme }
 
     var body: some View {
         HStack(spacing: FileListColumns.spacing) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12))
-                    .foregroundStyle((file.kind == .directory ? theme.accent : theme.textMuted).color)
+                    .foregroundStyle((file.kind == .directory ? colors.accent : colors.textSecondary).color)
                     .frame(width: 16)
                 Text(file.name)
-                    .font(SBFont.ui(12.5))
-                    .foregroundStyle((file.isHidden ? theme.textMuted : theme.text).color)
+                    .foregroundStyle((file.isHidden ? colors.textSecondary : colors.text).color)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             .frame(width: columns?[.name], alignment: .leading)
             .frame(maxWidth: columns == nil ? .infinity : nil, alignment: .leading)
-            if let columns {
-                fileSize
-                    .minimumScaleFactor(0.8)
-                    .frame(width: columns[.size], alignment: .trailing)
-                modificationDate
-                    .frame(width: columns[.modified], alignment: .leading)
-                ForEach(columns.fields.dropFirst(3)) { field in
-                    let value = field.metadataValue(for: file)
-                    Text(value.isEmpty ? "–" : value)
-                        .font(field == .permissions ? SBFont.mono(10.5) : SBFont.ui(11))
-                        .foregroundStyle(theme.textMuted.color)
-                        .lineLimit(1)
-                        .frame(width: columns[field], alignment: .leading)
+            Group {
+                if let columns {
+                    fileSize
+                        .minimumScaleFactor(0.8)
+                        .frame(width: columns[.size], alignment: .trailing)
+                    modificationDate
+                        .frame(width: columns[.modified], alignment: .leading)
+                    ForEach(columns.fields.dropFirst(3)) { field in
+                        let value = field.metadataValue(for: file)
+                        Text(value.isEmpty ? "–" : value)
+                            .font(field == .permissions ? .subheadline.monospaced() : .subheadline)
+                            .lineLimit(1)
+                            .frame(width: columns[field], alignment: .leading)
+                    }
+                } else if file.kind == .file {
+                    fileSize.fixedSize()
                 }
-            } else if file.kind == .file {
-                fileSize.fixedSize()
             }
+            .foregroundStyle(colors.textSecondary.color)
         }
         .padding(.horizontal, FileListColumns.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? theme.selected.color : Color.clear)
-        )
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: hasKeyboard))
         .contentShape(Rectangle())
         .help(details)
     }
 
     private var fileSize: some View {
         Text(file.kind == .file ? ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file) : "")
-            .font(SBFont.mono(10.5))
-            .foregroundStyle(theme.textFaint.color)
+            .font(.subheadline.monospacedDigit())
             .lineLimit(1)
     }
 
@@ -1317,8 +1192,7 @@ private struct FileRow: View {
                 Text(modified, format: .dateTime.day().month(.twoDigits).year(.twoDigits))
                     .minimumScaleFactor(0.8)
             }
-            .font(SBFont.ui(11))
-            .foregroundStyle(theme.textMuted.color)
+            .font(.subheadline.monospacedDigit())
             .lineLimit(1)
         } else {
             Text("")
@@ -1355,73 +1229,57 @@ private struct ActivityRow: View {
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity.title)
-                    .font(SBFont.ui(11.5))
+                    .font(.callout)
                     .foregroundStyle(theme.text.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if case .failed(let message) = activity.state {
                     Text(message)
-                        .font(SBFont.ui(11))
-                        .foregroundStyle(theme.ansiRed.color)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.danger.color)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if case .running(let progress?) = activity.state {
                     if let rate = activity.transferRate {
-                        Text(ServerLoad.rate(rate) + (activity.transferETA.map { " · \(estimatedTime($0)) left" } ?? ""))
-                            .font(SBFont.ui(10).monospacedDigit())
+                        Text(ServerLoad.rate(rate) + (activity.transferETA.map { ", \(estimatedTime($0)) left" } ?? ""))
+                            .font(.subheadline.monospacedDigit())
                             .foregroundStyle(theme.textSecondary.color)
                     }
                     ProgressView(value: progress)
                         .progressViewStyle(.linear)
-                        .tint(theme.accent.color)
                         .controlSize(.mini)
                 }
             }
             Spacer(minLength: 0)
-            if let url = activity.localURL {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                } label: {
-                    Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .semibold))
+            Group {
+                if let url = activity.localURL {
+                    Button("Show in Finder", systemImage: "magnifyingglass.circle") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                    .help("Show in Finder")
                 }
-                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 20, height: 20)))
-                .foregroundStyle(theme.textSecondary.color)
-                .help("Show in Finder")
-            }
-            if queue.canRetry(activity) {
-                Button { queue.retry([activity.id]) } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .semibold))
+                if queue.canRetry(activity) {
+                    Button("Retry Transfer", systemImage: "arrow.clockwise.circle") { queue.retry([activity.id]) }
+                        .help("Retry Transfer")
                 }
-                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 20, height: 20)))
-                .help("Retry Transfer")
-                .accessibilityLabel("Retry Transfer")
-            }
-            if activity.state == .waitingForChoice, let onResolve {
-                Button(action: onResolve) {
-                    Image(systemName: "ellipsis.circle").font(.system(size: 11, weight: .semibold))
+                if activity.state == .waitingForChoice, let onResolve {
+                    Button("Resolve Name Conflict", systemImage: "ellipsis.circle", action: onResolve)
+                        .help("Resolve Name Conflict")
                 }
-                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 20, height: 20)))
-                .help("Resolve Name Conflict")
-                .accessibilityLabel("Resolve Name Conflict")
-            }
-            let label = canCancel ? "Cancel Transfer" : "Dismiss"
-            if canCancel || isFinished {
-                Button { if canCancel { queue.cancel(activity.id) } else { onDismiss() } } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                if canCancel || isFinished {
+                    let label = canCancel ? "Cancel Transfer" : "Dismiss"
+                    Button(label, systemImage: "xmark.circle") {
+                        if canCancel { queue.cancel(activity.id) } else { onDismiss() }
+                    }
+                    .help(label)
                 }
-                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 20, height: 20)))
-                .foregroundStyle(theme.textSecondary.color)
-                .help(label)
-                .accessibilityLabel(label)
             }
+            .borderlessIcons()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(theme.elevated.color)
-        )
+        .background(theme.inset.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private var canCancel: Bool { queue.finishing != activity.id && queue.canCancel(activity) }
@@ -1448,12 +1306,12 @@ private struct ActivityRow: View {
         case .running: ProgressView().controlSize(.mini)
         case .done:
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.ansiGreen.color)
+                .foregroundStyle(theme.success.color)
+                .help("Done")
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.ansiRed.color)
+                .foregroundStyle(theme.danger.color)
+                .help("Failed")
         case .cancelled:
             Image(systemName: "xmark.circle").help("Cancelled")
         case .skipped:
@@ -1485,145 +1343,156 @@ struct FilePropertiesSheet: View {
     private var kind: (name: String, icon: String) {
         if isBucket { return ("Bucket", "externaldrive") }
         switch file.kind {
-        case .file: return ("File", "doc.text")
+        case .file: return ("File", "doc")
         case .directory: return ("Folder", "folder.fill")
         case .symlink: return ("Symbolic link", "arrow.up.right.square")
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: kind.icon)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(theme.accent.color)
-                    .frame(width: 44, height: 44)
-                    .background(theme.accent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(file.name)
-                        .font(SBFont.ui(17, .semibold))
-                        .help(file.name)
-                    Text(location)
-                        .font(SBFont.mono(11.5))
-                        .foregroundStyle(theme.textSecondary.color)
-                        .help(location)
-                }
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                PropertyCopyButton(value: location, label: location.hasPrefix("s3://") ? "Copy S3 URI" : "Copy Path", theme: theme)
-            }
-            .padding(.vertical, 18)
-            Divider1(theme.border)
-            VStack(alignment: .leading, spacing: 10) {
-                row("Kind") { Text(kind.name) }
-                if file.kind == .file {
-                    row("Size") {
-                        Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-                            .help("\(file.size) bytes")
+        FormScaffold(width: 420) {
+            Section {
+                LabeledContent {
+                    CopyButton(value: location, label: location.hasPrefix("s3://") ? "Copy S3 URI" : "Copy Path")
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: kind.icon)
+                            .font(.title)
+                            .foregroundStyle((file.kind == .directory ? theme.accent : theme.textSecondary).color)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.name).font(.headline).help(file.name)
+                            Text(location)
+                                .font(.subheadline.monospaced())
+                                .foregroundStyle(theme.textSecondary.color)
+                                .help(location)
+                        }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
                     }
+                }
+            }
+            Section {
+                ValueRow("Kind", kind.name)
+                if file.kind == .file {
+                    ValueRow("Size", ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                        .help("\(file.size.formatted()) bytes")
                 }
                 if let date = file.modified {
-                    row("Modified") { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                    ValueRow("Modified", date.formatted(date: .abbreviated, time: .shortened))
                 }
-                if let tag = file.eTag {
-                    Divider1(theme.border).padding(.vertical, 2)
-                    row("ETag") {
-                        HStack(spacing: 6) {
-                            Text(tag)
-                                .font(SBFont.mono(11.5))
-                                .lineLimit(3)
-                                .truncationMode(.middle)
-                                .help(tag)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            PropertyCopyButton(value: tag, label: "Copy ETag", theme: theme)
-                        }
+                if let tag = file.eTag { CopyableRow(label: "ETag", value: tag) }
+            }
+            if let storage, file.kind == .file, !isBucket {
+                S3PropertyRows(file: file, storage: storage, theme: theme)
+            }
+            if !file.permissions.isEmpty {
+                Section("Permissions") {
+                    ValueRow("Owner", file.owner.isEmpty ? "–" : file.owner)
+                    ValueRow("Group", file.group.isEmpty ? "–" : file.group)
+                    LabeledContent("Access") {
+                        Text(file.permissions)
+                            .monospaced()
+                            .textSelection(.enabled)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
-                }
-                if let storage, file.kind == .file, !isBucket {
-                    S3PropertyRows(file: file, storage: storage, theme: theme)
-                }
-                if !file.permissions.isEmpty {
-                    Divider1(theme.border).padding(.vertical, 2)
-                    row("Owner") { Text(file.owner.isEmpty ? "—" : file.owner) }
-                    row("Group") { Text(file.group.isEmpty ? "—" : file.group) }
-                    row("Permissions") { Text(file.permissions).font(SBFont.mono(12)) }
                     if editable {
-                        row("Octal") {
-                            TextField("644", text: $mode)
-                                .textFieldStyle(.roundedBorder)
-                                .font(SBFont.mono(12))
-                                .frame(width: 74)
-                                .accessibilityLabel("Octal permissions")
+                        FormRow(label: "Octal", width: 74) {
+                            SBTextField(text: $mode, placeholder: "644", label: "Octal permissions", isMono: true)
                         }
                     }
                 }
             }
-            .font(SBFont.ui(13, .medium))
-            .padding(.vertical, 16)
-            Divider1(theme.border)
-            HStack(spacing: 8) {
-                Spacer()
-                Button(editable ? "Cancel" : "OK") { dismiss() }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 16, filled: true))
+        } actions: {
+            Spacer(minLength: 0)
+            if editable {
+                Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                if editable {
-                    Button("Apply") {
-                        if let editedMode { apply(editedMode); dismiss() }
-                    }
-                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 30))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(editedMode == nil || editedMode == originalMode)
-                    .opacity(editedMode == nil || editedMode == originalMode ? 0.45 : 1)
+                Button("Apply") {
+                    if let editedMode { apply(editedMode); dismiss() }
                 }
+                .keyboardShortcut(.defaultAction)
+                .disabled(editedMode == nil || editedMode == originalMode)
+            } else {
+                // Escape closes any form window (`FormWindow`).
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 20)
-        .frame(width: 420)
-        .foregroundStyle(theme.text.color)
-        .background(theme.chrome.color)
         .onAppear { if let originalMode { mode = String(format: "%03o", originalMode) } }
     }
+}
 
-    private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(SBFont.ui(12.5))
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 80, alignment: .leading)
-            content()
-                .textSelection(.enabled)
-                .lineLimit(2)
+/// A long value of a file's, cut in the middle, and a button that copies it.
+struct CopyableRow: View {
+    @Environment(\.theme) private var theme
+    var label: String
+    var value: String
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 4) {
+                Text(value)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .help(value)
+                CopyButton(value: value, label: "Copy " + label)
+            }
+        } label: {
+            Text(label).lineLimit(1).help(label)
         }
     }
 }
 
-struct PropertyCopyButton: View {
+struct CopyButton: View {
     let value: String
     let label: String
-    let theme: Theme
     @State private var copied = false
 
     var body: some View {
-        Button {
+        Button(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc") {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(value, forType: .string)
-        } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle((copied ? theme.accent : theme.textSecondary).color)
         }
-        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 24)))
-        .modifier(FileControlHover(help: copied ? "Copied" : label))
-        .accessibilityLabel(label)
+        .borderlessIcons()
+        .contentTransition(.symbolEffect(.replace))
+        .help(copied ? "Copied" : label)
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.2))
             if !Task.isCancelled { copied = false }
         }
+    }
+}
+
+/// The bars above a file list: symbols that show their button under the
+/// pointer, and stay pressed in while what they switch is on.
+private struct FileBarStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .labelStyle(FileBarLabelStyle())
+            .buttonStyle(.accessoryBar)
+            .toggleStyle(.button)
+            .menuStyle(.button)
+    }
+}
+
+/// One color for the whole bar, the one the window's toolbar has. By itself a
+/// button's symbol comes out gray, beside a menu's in the full text color,
+/// which a menu keeps whatever its label asks for.
+private struct FileBarLabelStyle: LabelStyle {
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// Through `.iconOnly`, which keeps the title for VoiceOver.
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration)
+            .labelStyle(.iconOnly)
+            .foregroundStyle(theme.text.color.opacity(isEnabled ? 1 : 0.3))
     }
 }
 

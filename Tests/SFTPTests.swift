@@ -69,7 +69,7 @@ struct SFTPListingTests {
         let narrow = FileListColumns(width: 440, requestedMetadata: [], preferredWidths: preferred)
         let wide = FileListColumns(width: 720, requestedMetadata: [], preferredWidths: preferred)
         #expect(narrow[.name] + FileListColumns.inset + FileListColumns.spacing / 2
-                + SidebarResizeHandle.grabWidth + SlimScroller.lane <= 440)
+                + ColumnResizeHandle.grabWidth + SlimScroller.lane <= 440)
         #expect(wide[.name] == 500)
     }
 
@@ -222,7 +222,7 @@ struct SFTPListingTests {
         let plan = try SSHLaunch.plan(forAddress: "deploy@web")
         let arguments = plan.arguments(configPath: "/tmp/c", controlPath: "/tmp/sb-1/cm")
         #expect(arguments == ["-F", "/tmp/c", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2", "-o", "ClearAllForwardings=yes",
-                              "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/sb-1/cm",
+                              "-o", "ForkAfterAuthentication=no", "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/sb-1/cm",
                               "-o", "ControlPersist=no", plan.target.alias])
     }
 }

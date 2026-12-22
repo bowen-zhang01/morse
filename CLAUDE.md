@@ -8,11 +8,28 @@ people who use the app; keep development material here, not there.
 > task, add an entry to the matching section (Added / Changed / Fixed / Removed)
 > under `Unreleased`. Commit every meaningful change and every new feature.
 
+## This fork
+
+A modified Termstead, taken from upstream 0.18.0 (`0bc6600`,
+https://github.com/pkhorenyan/termstead) in December 2026, with its interface
+laid out anew after Apple's Human Interface Guidelines (see "The interface").
+How it connects — `Sources/SSH`, `SFTP`, `S3`, `RDP`, `VNC`, the helpers and the
+engines — is upstream's, all but untouched except for how a connection ends (see
+"Nothing stays connected"), and upstream releases every few
+days, so its work is worth merging: add it as a remote, `git fetch`, merge its
+`main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
+`Sources/Window`. Take over what upstream changed in behaviour there, not its
+layout; a new upstream view written with `SBFont` and `Theme` tokens lands on
+the system's type and colors by itself.
+
+"Pavel" below is upstream's author. Where a rule is about what he asked for, it
+is why upstream works that way; where one speaks of him as the person the work
+is for, read: this fork's owner. Upstream asks forks to use a name and an icon
+of their own, so change both before publishing a build.
+
 ## What this is
 
-Termstead is a native macOS SSH client — a MobaXterm replacement — recreated
-from a design mockup. The mockup lives in `VisualReference/`, which is kept
-locally and not in the repository (it is gitignored). A tab is the system
+Termstead is a native macOS SSH client — a MobaXterm replacement. A tab is the system
 `/usr/bin/ssh` in a pseudo-terminal, drawn by SwiftTerm. The session tree is
 saved to `~/Library/Application Support/Termstead/sessions.json`, secrets live
 in the login Keychain, and `termstead-askpass` hands them to ssh. There is no
@@ -32,6 +49,23 @@ help book — only macOS's menu search.
 
 ## Build and run
 
+Without Xcode, with the Command Line Tools and their macOS 26 SDK:
+
+```sh
+scripts/build-local.sh release          # build/Termstead.app, engines included
+scripts/test-local.sh                   # every suite; or name some
+```
+
+`Package.swift` is behind both: SwiftPM compiles the app and the tests, and the
+scripts do what it cannot — the helpers, the two XPC engines, the icon, the
+bundle and its signature. They sign ad hoc and build for this Mac's processor
+only. From macOS 27 on, SwiftUI's `@State` is a macro whose plugin ships with
+Xcode, hence the older SDK; and SwiftPM stamps the deployment target into the
+executable as its SDK version, which turns Liquid Glass off, so `build-local.sh`
+stamps it again with `vtool`.
+
+With Xcode:
+
 ```sh
 brew install xcodegen                   # once
 xcodegen generate                       # after adding, renaming or deleting a file
@@ -45,8 +79,12 @@ open build/Build/Products/Release/Termstead.app
   need Xcode's separately downloaded Metal Toolchain to build. Change it only
   through a new entry in PATCHES.md, and keep it free of warnings like the rest
   of the build.
+- **Sparkle is idle here** (`AppUpdater.isAvailable`): Info.plist names no feed,
+  since upstream's would replace this app with upstream's own. A feed of this
+  fork's needs `SUFeedURL`, `SUPublicEDKey` and `SUEnableAutomaticChecks` back
+  in `Resources/Info.plist`; the menu item then returns by itself.
 - **Sparkle comes through Swift Package Manager** (a binary framework), so the
-  first build fetches it from GitHub. If macOS then asks for the login keychain
+  first build with Xcode fetches it from GitHub. If macOS then asks for the login keychain
   password on behalf of xcodebuild for "github.com", deny it: the repository is
   public, and a stored GitHub login is only being offered.
 - **The RDP engine's C libraries are built by a script**, not committed:
@@ -76,11 +114,13 @@ straight on a screen: `newSession`, `newGroup`, `sessionSettings` and
 `portForwarding` (with `-sb-session <name>`), `groupSettings` (with `-sb-group <id>`), `quickConnect`,
 `empty`, `appearance`.
 `-sb-color-picker YES` opens the custom color dialog over the main window.
-`-sb-connect a,b,c` opens those sessions' tabs at launch (the first in front), `-sb-layout sideBySide|stacked|grid` splits the window first and then deals those tabs out to the panes in turn, `-sb-broadcast YES` turns broadcast input on over them, `-sb-tunnels a,b` starts those sessions' port forwarding, `-sb-sidebar files`
-shows the Files tab, and `-sb-ssh-prefix <file>` puts that file's ssh options
+`-sb-connect a,b,c` opens those sessions' tabs at launch (the first in front), `-sb-layout sideBySide|stacked|grid` splits the window first and then deals those tabs out to the panes in turn, `-sb-broadcast YES` turns broadcast input on over them, `-sb-tunnels a,b` starts those sessions' port forwarding,
+`-sb-inspector status|files|snippets` opens the inspector on that page, and `-sb-ssh-prefix <file>` puts that file's ssh options
 ahead of the generated config (trust settings for a throwaway local sshd; start
-one with `Subsystem sftp /usr/libexec/sftp-server` to look at the Files tab).
-Appearance can be forced with `-appearance.theme <id> -appearance.followSystem NO`.
+one with `Subsystem sftp /usr/libexec/sftp-server` to look at the Files page).
+Appearance can be forced with `-appearance.mode light|dark`, the terminal's
+colors with `-appearance.scheme.light <id>` and `-appearance.scheme.dark <id>`,
+and Settings' pane with `-settings.tab general|appearance|terminal|files`.
 Arguments live in the volatile domain and never persist.
 
 **A launch route keeps the tree in memory** — the sample data, or nothing for
@@ -104,17 +144,18 @@ How each screen is reached in normal use:
 | Main window | default |
 | First launch | a fresh install, `-sb-route empty`, or Debug ▸ Clear All Sessions |
 | Connect | double-click a session, its context menu, or ⌘O |
-| New session | ⌘N, "Session" in the sidebar footer, or a group's context menu (New Connection…) |
+| New session | ⌘N, the + above the session list, or a group's context menu (New Session…) |
 | Session settings | a session's context menu, or ⌘I |
-| New group | ⇧⌘N, "Group" in the sidebar footer, or a group's context menu (New Subgroup…) |
+| New group | ⇧⌘N, the + above the session list, or a group's context menu (New Subgroup…) |
 | Group settings | a group's context menu |
 | Port forwarding | a session's context menu, in the sidebar or on its tab |
-| Quick connect | ⌘K (the first-launch screen's own field, otherwise a form); ⌘T for a new tab |
-| Local terminal | ⌥⌘T, Session ▸ New Local Terminal, the terminal button beside the tab strip's +, the sidebar's blank-space menu, or the welcome screen's button |
-| Settings | ⌘, or the gear at the trailing end of the titlebar |
-| Files (SFTP) | the SFTP tab on the sidebar's left rail |
-| Snippets | the Snippets tab on the rail, or Session ▸ Snippets ▸ Show Snippets; a snippet's form from its "+" or context menu (`-sb-route snippet`, `-sb-sidebar snippets`) |
-| Logs | Settings ▸ Terminal ▸ Logs (the folder), a session's "Log to file", Start Logging in a tab's or the Session menu |
+| Connect to Address | ⌘K (the welcome page's own field while no tab is open, otherwise a form); ⌘T for a new tab |
+| Local terminal | ⌥⌘T, Session ▸ New Local Terminal, the tab strip's + menu, the sidebar's + and blank-space menus, or the welcome page's button |
+| Settings | ⌘, |
+| Inspector | ⌥⌘I, or the toolbar's last button |
+| Files (SFTP) | the inspector's Files page |
+| Snippets | the inspector's Snippets page, or Session ▸ Snippets ▸ Show Snippets; a snippet's form from its "+" or context menu (`-sb-route snippet`, `-sb-inspector snippets`) |
+| Logs | Settings ▸ Terminal ▸ Output (the folder), a session's "Log to file", Start Logging in a tab's or the Session menu |
 
 The forms are windows of their own, not sheets, so they can be moved aside. A
 group's color and a session's icon are set in them; the sidebar only shows them.
@@ -131,6 +172,20 @@ refuses the ad-hoc-signed test bundle. It covers persistence, the drop
 arithmetic, `SSHLaunch` (including a check that `ssh -G` reads the generated
 config as intended), askpass prompt matching and the Keychain store.
 
+**Run suites in processes of their own** when a run has failures you did not
+expect; `scripts/test-local.sh` does nothing else. In one process they all share
+the main actor, and the suites that draw windows and read their pixels hold it
+for seconds at a time in a debug build, so tests with short waits time out: 36
+of 751 in one such run here, and 42 of upstream's 743 before anything was
+changed.
+
+**A form is tested as a person uses it**, by the names of its controls:
+`WindowReader` puts a view in a window and reads, presses and types into what
+VoiceOver would find there. That way a control without a name fails as well.
+It asks the app's own accessibility tree (`AXUIElementCreateApplication` for
+this process), which needs no permission but only works on the main thread;
+from another one it crashes.
+
 `ConnectionIntegrationTests` starts `/usr/sbin/sshd` on 127.0.0.1 as the
 current user, in a temporary directory, and connects with the app's own code:
 key auth through a jump host, `exit` and reconnect, a passphrase answered from
@@ -142,6 +197,8 @@ sshd cannot check system passwords, so those tests cover keys only.
 in `TestLab/`. They are skipped when nothing listens on 127.0.0.1:2202, so a
 run without the lab still passes. They use the sample data's own "Test lab"
 sessions, a known_hosts file of their own and a throwaway Keychain service.
+**Anything that listens on one of the lab's ports makes them run**, a stand-in
+server started for something else included, and then they fail.
 
 ### The test lab
 
@@ -168,7 +225,7 @@ User `lab`, password `lab`, key `~/.ssh/termstead-lab` (and
 sample data's "Test lab" group, or Debug ▸ Add Test Lab Sessions puts them into
 the saved list. The first connection to each server asks to trust its host key
 in the terminal, as ssh does. Each home folder is seeded with files for the
-Files tab: logs, a 20 MB file, odd names, symlinks, a read-only file and a
+Files page: logs, a 20 MB file, odd names, symlinks, a read-only file and a
 folder that cannot be opened (`TestLab/entrypoint.sh`).
 
 **The README's screenshots** come from `TestLab/screenshots/shoot.sh`
@@ -178,7 +235,7 @@ test lab, opens four tabs, and makes them look like real servers:
   through both jump hosts;
 - a demo script per server prints plausible output, then hands over to a shell
   with the matching prompt;
-- the Files tab follows `prod-web-01` into a staged web root;
+- the Files page follows `prod-web-01` into a staged web root;
 - `panes` deals the four tabs out to a 2×2 layout with broadcast input on,
   and every server runs `fleet.sh` instead: the same commands, as if typed
   once.
@@ -190,7 +247,7 @@ test lab, opens four tabs, and makes them look like real servers:
 
 Nothing in them may show a real host, name or path. The sample host `nas`
 never gets a color. The window is set with
-`-window.frame.MainWindow "x y 1300 800 …"` and `-sidebar.width 282`; the
+`-window.frame.MainWindow "x y 1280 800 …"`; the
 copy saves that frame into the real defaults, so put the user's back after.
 `screencapture -l` on the session form returns its parent window: capture
 the form by its rectangle (`-R`, from `CGWindowListCopyWindowInfo`) with the
@@ -288,7 +345,7 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
   Verified on native macOS 26.6.2, including Unicode and focus transitions.
   Native macOS Screen Sharing synchronizes text only. File transfer uses the
   optional SSH/SFTP access configured inside the VNC session, displayed in the
-  Files sidebar without an extra terminal tab. VNC and SSH authenticate
+  inspector's Files page without an extra terminal tab. VNC and SSH authenticate
   separately. The isolated macOS VM under `TestLab/.state/macos` remains
   available for text clipboard and SFTP integration checks; preserve its disk
   and downloaded image when stopping the VM. `VNCMacOSTests` is opt-in and
@@ -369,6 +426,9 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
 
 ## Releases
 
+This is how upstream releases, kept for reference: the certificate, the keys,
+the feed and the tap are its author's. A fork that publishes needs its own.
+
 ```sh
 scripts/release.sh 0.2.0
 ```
@@ -399,7 +459,7 @@ scripts/release.sh 0.2.0
   - the "Developer ID Application" certificate (team `YHQLC8PBT3`);
   - notarytool credentials saved as the keychain profile `termstead-notary`;
   - Sparkle's EdDSA private key in the login keychain. Its public half is
-    `SUPublicEDKey` in Info.plist.
+    `SUPublicEDKey` in upstream's Info.plist.
   - macOS asks once whether `codesign` and `sign_update` may use those keys.
 - **The EdDSA key cannot be replaced** without breaking updates for everyone
   already installed. Keep a backup of it: `generate_keys -x <file>`, from
@@ -417,13 +477,14 @@ scripts/release.sh 0.2.0
 | Path | Holds |
 |---|---|
 | `Sources/TermsteadApp.swift` | App entry, scenes, commands, `Metrics` |
-| `Sources/AppState.swift` | Route (which form is up), quick-connect text, `DevelopmentLaunch` |
-| `Sources/AppUpdater.swift` | Sparkle: the daily check and "Check for Updates…" |
+| `Sources/AppState.swift` | Route (which form is up), the side columns and the inspector's page, the welcome page's address, `DevelopmentLaunch` |
+| `Sources/AppUpdater.swift` | Sparkle: the daily check and "Check for Updates…", once there is a feed |
+| `Package.swift`, `scripts/build-local.sh`, `scripts/test-local.sh` | Building and testing without Xcode |
 | `Sources/AboutPanel.swift` | The standard About panel, with links to the website and the source |
 | `scripts/release.sh` | Builds a signed, notarized release with its appcast and cask |
 | `Sources/Model/` | `SessionStore` (the tree and all editing), `Snippet` and `SnippetStore` (`snippets.json`), `Session`, `SessionGroup`, `TreeNode`, row models, drag payloads, sample data, `SessionPersistence`/`SessionStorage` |
-| `Sources/SSH/` | `SSHLaunch` (session → ssh_config), `Connection` (one tab: process + terminal view), `SessionLog` (a tab's output to a file), `NetworkWatch` (whether there is a network, for reconnecting), `ConnectionStore` (the tabs) and `ConnectionStore+Forwarding` (port forwarding: the tunnel connections and each tunnel's state), `TabMemory` (the tabs to reopen at launch), `ServerLoad` (the status bar's CPU, memory, disk and network: the remote script, its parser and `ServerLoadWatch`), `KeychainStore`, `AskpassServer` + `AskpassMatcher`, keyword highlighting, `~/.ssh/config` import |
-| `Sources/SFTP/` | `FileSource` (what the Files tab browses) with `LocalFiles` (this Mac, for a local terminal), `SFTPClient` (`sftp -b` over the tab's connection master), the `ls -la` parser, `FileBrowser` (the Files tab's state per tab, transfers, open-and-edit) |
+| `Sources/SSH/` | `SSHLaunch` (session → ssh_config), `Connection` (one tab: process + terminal view), `SessionLog` (a tab's output to a file), `NetworkWatch` (whether there is a network, for reconnecting), `ConnectionStore` (the tabs) and `ConnectionStore+Forwarding` (port forwarding: the tunnel connections and each tunnel's state), `TabMemory` (the tabs to reopen at launch), `ServerLoad` (the inspector's CPU, memory, disk and network: the remote script, its parser and `ServerLoadWatch`), `KeychainStore`, `AskpassServer` + `AskpassMatcher`, keyword highlighting, `~/.ssh/config` import |
+| `Sources/SFTP/` | `FileSource` (what the Files page browses) with `LocalFiles` (this Mac, for a local terminal), `SFTPClient` (`sftp -b` over the tab's connection master), the `ls -la` parser, `FileBrowser` (the Files page's state per tab, transfers, open-and-edit) |
 | `Sources/RDP/` | The app's side of a remote desktop: `RDPDesktop` (one tab's session, its questions, size and clipboard, and `RDPDesktopView`), `RDPEngineConnection` (XPC to the engine), `RDPSocket`, `RDPKeyboard`, `RDPPointer`, `RDPCertificate` and `RDPKnownHosts`, `RDPClipboardFiles` (files copied either way) |
 | `Helpers/Askpass/` | `termstead-askpass`, the `SSH_ASKPASS` helper, installed in `Contents/MacOS` |
 | `Helpers/Telnet/` | `termstead-telnet`, the Telnet client a Telnet tab runs, installed beside it |
@@ -433,22 +494,24 @@ scripts/release.sh 0.2.0
 | `Vendor/rdp/`, `scripts/build-rdp-deps.sh`, `scripts/rdp-patches/` | FreeRDP and OpenSSL, built, not committed; how they are built, and FreeRDP's patches |
 | `Tests/` | `TermsteadTests` |
 | `TestLab/` | Docker SSH servers for manual and automated testing (`lab.sh`), and the screenshot kit in `screenshots/` |
-| `Sources/Theme/` | `Theme` tokens, the eight themes, `RGB`, `ThemeStore`, `SBFont` |
-| `Sources/Views/Sidebar/` | The tree: rows, the AppKit mouse layer, the tree's keyboard (`TreeKeyboard`), the resize handle, and `SidebarTabRail` (Sessions / SFTP down the left edge) |
+| `Sources/Theme/` | `Theme` tokens, `Theme.system` (macOS's colors, for everything around the terminal), the terminal's eight schemes, `RGB`, `ThemeStore`, `SBFont` |
+| `Sources/Views/MainView.swift`, `MainToolbar.swift` | The main window: a `NavigationSplitView` with an inspector, and its toolbar |
+| `Sources/Views/Sidebar/` | The tree: search field, rows, the AppKit mouse layer and the tree's keyboard (`TreeKeyboard`) |
+| `Sources/Views/Inspector/` | `InspectorView` (the machine in front, its figures, and the page picker) and `StatusPage` (load, disks, network, processes, port forwarding, the connection) |
 | `Sources/Views/Terminal/` | `PaneLayoutView` (the panes, `PaneSplit` dividers, `PaneView`, `EmptyPaneView`), tab bar and its mouse layer (`TabInteraction`: select, drag to reorder with edge scrolling or onto another pane, middle-click; `TabStripScrolling`: the wheel), find bar and `TerminalPane` (mounts a pane's active SwiftTerm view, applies the theme) |
 | `Sources/Views/Sheets/` | Session and group forms plus their controls, and the color picker. They are *windows* now, not sheets; the names are historical |
-| `Sources/Views/Files/` | `FilesPanel`, the sidebar's Files tab |
-| `Sources/Views/Snippets/` | `SnippetsPanel`, the sidebar's Snippets tab (the form is `Sheets/SnippetSheet`) |
-| `Sources/Views/Settings/` | The Settings window: appearance and terminal behaviour |
-| `Sources/Window/` | `WindowConfigurator` (window chrome, titlebar accessory, traffic lights) `FormWindow` (the forms, as movable child windows) and `AppModal` (app-modal running for the forms and Settings) |
-| `Sources/Components/` | Reusable controls, `ThemeSwatch`, `PromptGlyph`, `FlowRow` |
+| `Sources/Views/Files/` | `FilesPanel`, the inspector's Files page, and the file browser it shares with SFTP and S3 tabs |
+| `Sources/Views/Snippets/` | `SnippetsPanel`, the inspector's Snippets page (the form is `Sheets/SnippetSheet`) |
+| `Sources/Views/Settings/` | `SettingsView`, four panes in macOS's own Settings scene |
+| `Sources/Window/` | `WindowConfigurator` (light or dark, and the frame to come back to), `ColumnWidthLink` (the split view's column widths, read and set), `FormWindow` (the forms, as movable child windows), `AppModal` (app-modal running for the forms) and `MainWindowClosing` (the main window's close button quits) |
+| `Sources/Components/` | `MachineTile`, `RowSelection` (a selected row, with and without the keyboard), `EmptyNotice` (what an empty page says), `QuestionCard` (what a tab asks: a login, a certificate), `AddressLine`, small controls |
 | `Resources/` | `Info.plist`, bundled fonts and their licences, asset catalogue |
 | `docs/images/` | The README's screenshots |
 
 **Panes are one `ConnectionStore`.** Each `Connection` carries its `pane`;
 `layout`, `focusedPane` and each pane's tab in front live in the store, and
 `active` / `activeID` are the *focused* pane's. Everything that acts on "the
-tab in front" — menus, status bar, SFTP, sidebar, forms — therefore works
+tab in front" — menus, toolbar, inspector, sidebar, forms — therefore works
 unchanged; only the strips and terminals ask per pane (`tabs(in:)`,
 `active(in:)`). Setting `activeID` focuses that tab's pane. A layout with
 fewer panes moves tabs to the pane covering the same corner
@@ -486,6 +549,20 @@ read from there, never stored on `Session`.
 - **Host keys** are ssh's business: the first connection to a server asks yes/no
   in the terminal, against the real `known_hosts`.
 - **Closed tabs** keep their output. Press Return to reconnect.
+- **Nothing stays connected** behind a closed tab, a closed window or an app that
+  has quit. This fork's owner insists on it, so it comes before a clean goodbye.
+  `Connection.close` hands ssh to `ProcessReaper.end`: `SIGTERM`, `SIGKILL` if it
+  is still there half a second later, then whatever is left of its process group,
+  such as the ssh to a jump host. Closing the main window quits
+  (`MainWindowClosing`); quitting closes every connection, other workspaces' tabs
+  and the tunnels included, and waits until all are gone. The generated config
+  says `ControlMaster no` for the jump hosts and the command line
+  `ForkAfterAuthentication=no`, since the user's own config may have ssh go on in
+  the background. After `exit` the load's two channels are closed, or ssh would
+  stay connected for them. A local shell is only hung up, as in Terminal: it may
+  have its history to save. The tests under "Nothing stays connected" in
+  `ConnectionIntegrationTests` look at both ends, the processes here and the
+  server's connections. Run them after every merge from upstream.
 - **Snippets** (`SnippetStore`, beside `sessions.json`; in memory, with
   samples or none, whenever the tree is not the user's own). Sent with
   `SSHTerminalView.sendSnippet`, which marks them as a paste is: a
@@ -526,7 +603,7 @@ read from there, never stored on `Session`.
   once. Until the server says WILL ECHO the terminal is canonical and
   echoes, Telnet's default; raw after. Return goes as CR LF, as PuTTY
   sends it. No login of its own (the server asks on screen), no Files
-  tab, no reconnecting by itself. Exit 0 when the server closes, 1 when
+  page, no reconnecting by itself. Exit 0 when the server closes, 1 when
   it cannot be reached, 255 when the link is lost. Every lab host runs
   busybox telnetd: `direct`'s on 127.0.0.1:2323 (`lab-telnet`), `app`'s
   through the bastion (`lab-telnet-via-bastion`); user lab, password lab.
@@ -546,22 +623,23 @@ read from there, never stored on `Session`.
   from Finder has no `PATH` of the user's) in the home folder instead of
   ssh. No plan, no work directory, no login: server load and tunnels have
   nothing to ride, and Return after `exit` starts the shell again. The
-  Files tab browses this Mac instead (`LocalFiles`, behind the same
+  Files page browses this Mac instead (`LocalFiles`, behind the same
   `FileSource` as `SFTPClient`): "follow the terminal" asks the kernel for
   the folder of the terminal's foreground process (`tcgetpgrp`,
   `PROC_PIDVNODEPATHINFO`), and paths go through `realpath`, which names
   `/private/var` as the kernel does — `URL.resolvingSymlinksInPath` drops
   `/private`, and every Return looked like a move. The shell's start
-  calls `onLogin`, so the sidebar turns to SFTP as after a server login. `TabMemory` keeps it as `local`.
-- **The Files tab** rides the same connection (see the pitfall on
+  calls `onLogin`, so the inspector turns to the files as after a server login. `TabMemory` keeps it as `local`.
+- **The Files page** rides the same connection (see the pitfall on
   `ControlMaster` below), so it never asks for a password twice.
 - **Login** is when ssh's control socket (`cm` in the work directory)
   appears: ssh opens it only once logged in to the target, after every jump
   host, host-key question and secret. `Connection` watches the directory with
   a `DispatchSource` and calls `onLogin`; `AppState.showFiles(afterLoginOf:)`
-  then loads the first folder and turns the sidebar to SFTP — not for a
-  server without SFTP, and not if the tab is no longer in front. The
-  screenshot kit turns it off (`-files.showAfterLogin NO`) to keep the tree.
+  then loads the first folder and turns the inspector from Status to Files — not
+  for a server without SFTP, not if the tab is no longer in front, and not from
+  Snippets, which somebody chose. The screenshot kit turns it off
+  (`-files.showAfterLogin NO`).
 - **Tunnels** (`ConnectionStore+Forwarding.swift`) are an option of their
   own, as in MobaXterm: a tab never opens them. "Start Port Forwarding" gives
   **each tunnel its own connection** (`ssh -N`, kept in
@@ -582,7 +660,7 @@ read from there, never stored on `Session`.
   for it, so older files read unchanged). An RDP tab is a `Connection` with
   a `desktop` (`RDPDesktop`); it keeps its terminal, which shows how
   connecting went and why it ended, and Return reconnects as in any tab.
-  Find, the Files tab, server load and broadcast input leave it out.
+  Find, the Files page, server load and broadcast input leave it out.
 - **The engine is FreeRDP in `TermsteadRDP.xpc`**, a process of its own
   and not sandboxed, as RDP clients on the Mac mostly are not. It was: no
   network, no files. A shared folder ended that — a sandboxed service can
@@ -646,8 +724,8 @@ read from there, never stored on `Session`.
   the server fetches nothing) into `$TMPDIR/Termstead Clipboard`
   (`RDPFileDownload`), with the Mac's clipboard emptied meanwhile so a
   paste does not take what was there before; then the clipboard gets the
-  files. Progress and a stop button are in the status bar, whatever tab is
-  in front. Names from the server that would leave that folder (`..`, an
+  files. Progress and a stop button are in the toolbar (`TransferItem`),
+  whatever tab is in front. Names from the server that would leave that folder (`..`, an
   absolute path) stop the download.
 - **A shared folder** (`RDPOptions.sharedFolder`) is a drive on the
   server, named after the folder (xrdp keeps its first eight characters,
@@ -665,63 +743,97 @@ read from there, never stored on `Session`.
 - **Comments say why, not what.** Most comments in this codebase exist because
   something non-obvious was tried and failed; keep that reason in the comment
   rather than describing the line below it.
-- Colours are `RGB` tokens from `Theme`, never literals and never system colours.
+- Colours are `RGB` tokens from `Theme`, never literals. Around the terminal the
+  environment's theme is `Theme.system`, which holds macOS's own colours, moved
+  only where they would not read; the terminal takes `ThemeStore.scheme`.
+  SwiftUI's `.secondary` and `.red` for text are 3.95:1 and 3.57:1 on a light
+  window, so use `textSecondary` and `danger`. SwiftUI also brings its own
+  gray where nothing asks for one: a form's value, the line under a toggle, an
+  empty view, a section's title on the inspector's glass. `ValueRow`,
+  `CaptionedLabel`, `EmptyNotice` and `PageSection` say the color instead, and
+  `TextContrastTests` measures every word in every form, page and pane.
   Group colours carry a separate light-theme variant (`GroupColor`) chosen to
   clear WCAG 4.5:1.
-- Fonts come from `SBFont`, which addresses every weight by PostScript name —
-  `.weight(.medium)` on the base family silently synthesises a weight instead of
-  using the real face.
+- Fonts are the system's text styles, by name (`.headline`, `.callout`,
+  `.subheadline`), and `.monospaced()` for what may have to be compared or
+  copied character by character. The terminal's bundled face goes by PostScript
+  name (`SBFont.MonoWeight`): asking for the family can find another version the
+  user has installed.
+- Controls are the system's, each with a name that says what it does, also when
+  only its icon shows. `labelsHidden()` hides a field's label from VoiceOver too
+  unless the field is in a `Form`: give it an `accessibilityLabel`.
+- Title case for buttons, menus, section headers and window titles; sentence
+  case for row labels, toggles and explanations. An ellipsis only where a window
+  opens or an answer is needed.
 - Layout constants live in `SidebarMetrics` and `Metrics`, not inline.
 - Write English in code, comments and documentation.
 - Measure before claiming a speed-up, and say what was measured.
 
-## Deliberate departures from the mockup
+## The interface
 
-The mockup is still the spec for most screens, but not for these. A pass that
-diffs the app against it will read all of them as regressions.
+Laid out after Apple's Human Interface Guidelines for macOS. Upstream's was
+drawn from a mockup, so a pass that compares this one with upstream's
+screenshots, or merges its views, will take all of this for regressions.
 
-- **The sidebar is denser**, and follows a second reference Pavel supplied: no
-  tree guides, no per-row session counts or "+" buttons — a group's context
-  menu offers "New Connection…" and "New Subgroup…" instead — bare glyphs
-  rather than tiles behind the icons, and session names tinted with their
-  group's color. Rows are 35pt for a session and 24pt for a group, and the tree
-  indents by 8pt per level from a 14pt base.
-- **The sidebar is resizable**, 230–434pt including its 34pt tab rail
-  (double-click the divider to reset), and its width is remembered. The rail
-  switches between Sessions and SFTP, as MobaXterm does; the session list
-  stays mounted, hidden, while SFTP shows, so it comes back scrolled where it
-  was (`SidebarView.panel`; hidden it takes no clicks, and the tree's
-  keyboard is let go). It can be hidden
-  (⌃⌘S, or the button after the window's name — an accessory of its own,
-  since a press on the name's view moves the window), and stays hidden
-  across launches (`AppState.isSidebarHidden`).
-- **The sidebar can sit on the right** (`ThemeStore.sidebarSide`, Settings ▸
-  Terminal ▸ Window). The rail keeps to the window's edge, and the divider and
-  the resize strip keep to the edge facing the terminal. The setting is on the
-  Terminal tab because Appearance already fills the window.
-- **The session form** is a single 1170pt column in the mockup, which cannot fit
-  on an 800pt window. The same fields run in two columns here — connection on
-  the left, authentication and the jump chain on the right. The form is a fixed
-  820×648 and only the right column scrolls, so adding jump hosts never pushes
-  the footer buttons out of reach.
-- **There is no toolbar.** The mockup drew a 50pt bar carrying a quick-connect
-  field, "New session" and "Theme". Sessions are opened from the tree and
-  created from the sidebar footer, ⌘N or a group's context menu; "Theme" became
-  a gear at the trailing end of the titlebar, opening Settings. Connecting by
-  address lives on the first-launch screen, which is built around it, and
-  behind ⌘K / ⌘T.
-- **Both ends of the titlebar are accessory views**, so it keeps its standard
-  height: the app name leading, the gear trailing (see "The titlebar" below).
+- **Three columns, a job each.** The sidebar picks a machine, the middle is
+  where the work is, and the inspector (⌥⌘I) is about the machine in front: its
+  state and figures always at the top, then one of Status, Files and Snippets.
+  Upstream has the files and snippets take the session list's place, and the
+  figures in a bar along the bottom, far from the machine's name. With the
+  inspector at the trailing edge the sidebar stays at the leading one, and
+  upstream's setting to swap it is gone.
+- **The tile is the app's one mark of its own** (`MachineTile`): the machine's
+  icon in its group's color, filled while it is connected, an outline while it
+  is not, with a sign of its own when connecting failed. The sidebar, the tabs
+  and the inspector all use it. Shape says whether it is live, color only whose
+  it is: no colored dots beside names, no names in the group's color.
+- **Other color means "look here"**, and never by itself: the load's bars are
+  gray until 90%, orange is broadcast input and warnings, red a failure, and
+  each comes with a sign or a word.
+- **A selected row says where the keyboard is** (`RowSelection`): white on the
+  accent color while its list has it, gray while something else does. The row's
+  parts are handed a theme that reads on either, and need not ask.
+- **The toolbar acts on the window**: sidebar, workspaces, panes, broadcast
+  input, inspector. All of it is in the menu bar too. An item that could do
+  nothing is not there, so broadcast input shows only with several panes. What
+  acts on a machine is in the inspector or the tab's menu. Files on their way
+  from a remote desktop and a failed save show there as well, since both have to
+  be in sight whichever tab is in front.
+- **The window is named after the machine in front**, with its address below,
+  or how many panes typing goes to.
+- **The sidebar stays dense**: no tree guides, no counts or "+" on the rows — a
+  group's context menu has "New Session…" and "New Subgroup…". A session is
+  38pt (name and address), a group 26, and the tree indents by 8pt per level
+  from a 14pt base.
+- **Widths**: sidebar 200–420 (250), inspector 270–560 (300), a pane 240 at
+  least. They are remembered, saved with a workspace, and either column can be
+  hidden (⌘B, ⌥⌘I) and stays so across launches.
+- **Forms** are one column of grouped sections, in the order one would answer
+  them, wide enough for one column and short enough for an 800pt window. Every
+  one has a default button: Return connects a new session, but only saves an
+  existing one. A button that cannot be pressed has its reason beside the field.
+- **Settings** is macOS's own scene with four panes. A change applies as it is
+  made; there is nothing to save or cancel.
+- **⌥⌘I is the inspector's**, as in other Mac apps. Upstream broadcasts input
+  with it, as iTerm2 does; pressed by habit here it must not start typing into
+  every server at once, so that is ⇧⌘I.
 
 ## Design notes
 
 ### Themes
 
-`Theme` carries the full set of semantic tokens. Graphite is written out value
-for value from the reference and is what fidelity is measured against; the
-others are expanded by `Theme.derived(...)` from the nine tokens the Settings
-screen publishes, using ratios calibrated so that feeding it Graphite's nine
-seeds reproduces Graphite exactly.
+There are two, and they never mix. Everything around the terminal is drawn in
+`Theme.system`: macOS's semantic colors, light or dark, with the user's accent,
+read out as numbers so that views can mix and compare them, and moved towards
+the label color only where they would not reach 4.5:1 (7:1 with Increase
+Contrast). `ThemeDefaultTests` checks that on every surface text sits on. The
+terminal is drawn in one of the eight schemes in `Theme.all`, one chosen for
+light and one for dark (`ThemeStore.scheme`); any scheme can take either place.
+
+The schemes once painted the whole window and still carry the full set of
+tokens. Graphite is written out value for value; the others are expanded by
+`Theme.derived(...)` from nine tokens each, using ratios calibrated so that
+feeding it Graphite's nine seeds reproduces Graphite exactly.
 
 ### Group colors
 
@@ -730,7 +842,7 @@ the dark themes; as text on a light sidebar they fall to roughly 3:1, and
 darkening them enough to read (a 0.73 mix towards the text color) drains so much
 chroma that the eight stop being distinguishable. The light themes therefore get
 their own dark-on-light variants, the same way each theme defines its own ANSI
-colors. Every variant clears 4.5:1 against both light themes' sidebar and
+colors. Every variant clears 4.5:1 against both light schemes' sidebar and
 selected-row backgrounds — re-check that if you change one. Custom colors derive
 theirs the same way (see the color-id pitfall).
 
@@ -757,7 +869,7 @@ actions run on the press with nothing to wait for.
 | Pinned | select | connect | no | nothing |
 
 There is **one icon column per depth**, shared by groups and sessions: a group's
-folder sits in the same 18pt box as a session's glyph, at
+folder sits in the same 20pt box as a session's tile, at
 `SessionStore.indentBase + depth * indentStep` (14 + depth × 8). The disclosure
 chevron hangs in the indentation to the *left* of that column rather than in
 front of it, which is why `indentBase` exists at all — it is the gutter the
@@ -820,24 +932,30 @@ bold and italic fonts needed a patch to keep the setting). SwiftTerm 1.12's Meta
 
 `SessionStore.flattened` is walked once per render and read for both the rows
 and the pinned strip; the lighter `sessionIndex` (no rows, and no read of
-`collapsedGroupIDs`) serves the tab strip and status bar, so expanding a group
+`collapsedGroupIDs`) serves the tab strip and inspector, so expanding a group
 does not invalidate them.
 
-### The titlebar
+### The main window
 
-Every window names itself through a leading `NSTitlebarAccessoryViewController`
-installed by `WindowConfigurator` (`titlebarTitle` / `installTitle(on:text:)`),
-with the gear as a second, trailing accessory on the main window. No window
-draws a bar of its own: fake bars under the titlebar hit the 28pt painting trap
-below. `TrafficLightCentering` has nothing to do at the standard 28pt, but it
-stays: it keeps the buttons centred if a window ever asks for a taller bar.
+A `NavigationSplitView` with an `.inspector`, a toolbar and a title: all the
+system's, and with them Liquid Glass on macOS 26. Three things it does not do by
+itself are in `Sources/Window`:
+
+- `WindowConfigurator` gives the window its light or dark look, keeps a drag on
+  its background from moving it, and brings back its frame (`FrameKeeper`).
+- `ColumnWidthLink` reads a column's width after a drag and sets it for a
+  workspace: SwiftUI says neither how wide a column is nor lets one be set.
+- `MainWindowClosing` has the close button quit, which asks about live
+  connections first. Upstream's window closes and leaves the app running without
+  one, connected as before. It takes the button and not the window's delegate,
+  which is SwiftUI's; a window closed in any other way ends the connections too,
+  without asking.
 
 ### Typefaces
 
-JetBrains Mono and IBM Plex Sans are bundled under the SIL Open Font License 1.1.
-The license texts travel with them in `Resources/Licenses/` and are copied into
-the app bundle. The static TTFs register Medium and SemiBold as separate
-families, so `SBFont` addresses every weight by its own PostScript name.
+The app is set in the system's font. JetBrains Mono is bundled for the terminal,
+under the SIL Open Font License 1.1; the text travels with it in
+`Resources/Licenses/` and is copied into the app bundle.
 
 The same folder carries Termstead's own license (GPL-3.0-or-later, a copy of
 `LICENSE`), the MIT notices of SwiftTerm and Sparkle, and the Apache-2.0 texts
@@ -917,7 +1035,7 @@ CC BY 4.0, Apache 2.0, OFL and the like, all listed, with the OFL text, in
   snippets file must be backed up before new edits can replace it; failure
   to create that copy continues to block replacement on subsequent saves.
 - **Save failures remain visible.** SessionStorage and SnippetStore keep
-  pending changes in memory. MainView shows the error; the status bar keeps
+  pending changes in memory. MainView shows the error; the toolbar keeps
   a Retry button even if the alert is dismissed. A successful retry clears
   the unsaved state.
 - **SFTP operations have an order.** Each folder load owns a request token;
@@ -934,16 +1052,22 @@ These have each cost real time. They are not hypothetical.
 - **A SwiftUI row whose height equals the ignored top safe-area inset does not
   paint.** A 28pt first row under `.ignoresSafeArea(.all, edges: .top)` reserves
   its layout and draws nothing — background included. 29 and 30 behave the same;
-  40 paints. Every window in the app therefore names itself through a leading
-  `NSTitlebarAccessoryViewController` (`WindowConfigurator.titlebarTitle`)
-  instead of drawing a bar of its own.
+  40 paints. Leave titles to the window instead of drawing a bar for them.
 - **SwiftUI backgrounds bleed into the safe area; overlays do not.** The window
-  uses `.fullSizeContentView`, so any `.background(...)` at the top of the
-  content paints up under the titlebar — which split the strip into the
-  sidebar's tone and whatever the right column had on top (the terminal's
-  near-black on the first-launch screen). `MainView` therefore `.clipped()`s the
-  content row, and the titlebar strip is painted by the root background alone
-  (`theme.sidebar`). Keep that clip; don't try to match tones column by column.
+  uses `.fullSizeContentView`, so a `.background(...)` at the top of a column
+  paints up under the toolbar. For the system's glass that is right; a color
+  that must end at the content needs a clip or an overlay.
+- **A split view tells its columns apart by the views they are made from.**
+  Going from one pane to four replaced the detail column's view, and SwiftUI
+  built that column and the inspector beside it anew, the inspector at its
+  narrowest. `MainView` keeps the detail in a `ZStack`, which stays the same view
+  whatever it holds, and its minimum width does not depend on the layout.
+- **A column's width is only a choice after a drag.** `ColumnWidthLink` once
+  noted every width it was laid out at, among them those a column passes through
+  while it slides out, and the next launch began with one of them.
+- **`NSWindow.setFrame(from:)` puts the window on the display with the
+  keyboard**, not on the one the frame names. `FrameKeeper` applies the numbers
+  itself.
 - **`.overlay`, not `.background`, for an AppKit interaction layer.** As a
   background the view is hit-tested and returns itself, yet SwiftUI still
   swallows the `mouseDown`. On top, it must hand back the strips SwiftUI still
@@ -961,9 +1085,21 @@ These have each cost real time. They are not hypothetical.
   synchronously in `performDragOperation` if the drop should land on mouse-up.
 - **Windows move by their titlebar only** (`isMovableByWindowBackground` is
   off). While it was on, AppKit claimed drags from any view whose
-  `mouseDownCanMoveWindow` is true, which is every plain SwiftUI view. The
-  titlebar's name accessory is a `TitlebarDragHostingView` so the window can be
-  grabbed by its name too.
+  `mouseDownCanMoveWindow` is true, which is every plain SwiftUI view.
+- **A picture taken with `cacheDisplay` has no glass and no vibrancy**, nor the
+  window's background: what lies under the text there is not what is on screen.
+  `TextContrastTests` puts the theme's own ground below each view, and the
+  inspector's was measured on a screenshot (`Theme.system`'s `row`).
+- **A program inherits the signals its parent ignores.** Started with `nohup`,
+  the app ignored SIGHUP and so did every ssh, and one whose terminal is gone
+  then went on running after a copy of the app was killed: 150 of them after a
+  day of testing. The vendored `fork` sets every signal back first (PATCHES.md);
+  a `Process` does not.
+- **ssh does not exit while its terminal has output nobody has read.** It puts the
+  terminal's mode back with `TCSADRAIN` first and waits there; killed, it still
+  takes the kernel 0.6 s to let go. Output is read on the main queue, so whoever
+  waits for an ssh on the main thread has to close its terminal first. SwiftTerm
+  does that off the main queue (PATCHES.md).
 - **Screenshotting cancels an interaction in flight.** `screencapture` during an
   `NSDraggingSession` ends the drag, and during `NSMenu` tracking dismisses the
   menu — both look exactly like a regression. Verify by the outcome instead.
@@ -1025,7 +1161,9 @@ These have each cost real time. They are not hypothetical.
   ends the tab's own watch, so nobody called `waitpid`: every tab closed
   while connected, every Save & reconnect and every stopped tunnel left a
   zombie until Termstead quit (four after a few minutes of use; the limit
-  is 2666 processes per user). `close` hands the pid to `ProcessReaper`.
+  is 2666 processes per user). `close` hands the pid to `ProcessReaper`, and
+  from then on nothing else may signal it: once collected, the number can be
+  another process's.
   `aClosedTabLeavesNoZombie` checks it — a zombie still answers
   `kill(pid, 0)`.
 - **SwiftTerm's delegate protocols are not actor-isolated** (the package is
@@ -1054,9 +1192,10 @@ These have each cost real time. They are not hypothetical.
   both `resetCursorRects` and `cursorUpdate` are closed to overriding.
   `TerminalPane` lays `ScrollerShield` over the scroll bar for the arrow and
   forwards the mouse to it.
-- **The tests share the app's UserDefaults domain.** They are hosted in the
-  app, bundle id and all, so a test run leaves window frames and the like in
-  the real `com.pavelkhorenyan.Termstead` preferences. To see what a new user
+- **With Xcode the tests share the app's UserDefaults domain.** They are hosted
+  in the app, bundle id and all, so a test run leaves window frames and the like
+  in the real `com.pavelkhorenyan.Termstead` preferences. (`scripts/test-local.sh`
+  gives its copies ids of their own and clears up after them.) To see what a new user
   sees, quit the app and clear that domain after the tests, not before. A test
   that needs clean defaults takes a `UserDefaults(suiteName:)` of its own (see
   `ThemeStore(defaults:)`, `AppState(defaults:)`).
@@ -1106,10 +1245,7 @@ These have each cost real time. They are not hypothetical.
   wants the bar in sight whenever the list overflows.
   The two styles differ in where the knob goes: the overlay style draws it
   over the content, the legacy (always-visible) one narrows the visible area
-  by `SlimScroller.lane` while the bar shows. To keep a form's margins even,
-  give the content a fixed width held to the leading edge — a ScrollView
-  centres narrower content — make the scroll view one lane wider, and take
-  the lane out of the trailing margin (see `SessionSheet`).
+  by `SlimScroller.lane` while the bar shows.
 - **AppKit window restoration is off** (`ApplePersistenceIgnoreState`,
   registered in `TermsteadApp.init`). A saved state with no windows in it
   brought the app up windowless — the process running, idle, and no window to
@@ -1135,11 +1271,11 @@ These have each cost real time. They are not hypothetical.
 - **Blocking work goes to GCD, not to a task** (`BlockingWork`).
   `Task.detached` runs on Swift's shared pool — a thread per core, none
   added for a thread that blocks — and `sftp` transfers held theirs for as
-  long as they ran: with a few at once a local terminal's Files tab sat
+  long as they ran: with a few at once a local terminal's Files page sat
   loading past 15 s (seen in the full test suite). Processes to wait for,
   copies, sockets, `ssh -G` and certificate checks all go through it.
 - **A view that reads a store from the environment crashes a test that
-  builds it without one.** `SnippetStore` came in for the Snippets tab,
+  builds it without one.** `SnippetStore` came in for the Snippets page,
   and every test that mounts `MainView` or the sidebar died with "No
   Observable object of type SnippetStore found" — the whole test process,
   so the run restarted and reported only the tests after it. Give such
@@ -1235,8 +1371,8 @@ These have each cost real time. They are not hypothetical.
   Close kept ⌘W and Session ▸ Close Tab showed none, so ⌘W closed the main
   window and left the app windowless — no warning anywhere. The stock group
   is replaced with nothing (`CommandGroup(replacing: .saveItem)`); the forms
-  (`FormWindow.performKeyEquivalent`) and Settings (a hidden ⌘W button
-  beside Cancel) close on ⌘W themselves. `TabKeysTests` checks the real menu
+  (`FormWindow.performKeyEquivalent`) close on ⌘W themselves, and Close Tab
+  becomes Close Window while Settings is in front (`isSettingsInFront`). `TabKeysTests` checks the real menu
   for one ⌘W item.
 - **A find match is a selection.** SwiftTerm shows it through the selection
   service, so `selectionChanged` fires with no mouse button down and
@@ -1276,7 +1412,7 @@ These have each cost real time. They are not hypothetical.
   alias must stay the `Host` name; `user`/`port` are copied from `ssh -G`
   because Termstead's own block comes first and would override them. An empty
   key path means "let ssh choose".
-- **The Files tab rides the terminal's connection.** The terminal's ssh is
+- **The Files page rides the terminal's connection.** The terminal's ssh is
   started with `ControlMaster=auto` on the command line — not in the config,
   which `sftp` reads too, and `-o` is not passed on to `ProxyJump` hops — and
   `sftp` joins with `ControlMaster=no`, `BatchMode=yes`, `RemoteCommand=none`,

@@ -27,30 +27,31 @@ struct S3VersionsWindow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if opened != nil {
-                    Button { opened = nil; refresh() } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                        .modifier(FileControlHover(help: "Back to Deleted Objects"))
+                    Button("Back to Deleted Objects", systemImage: "chevron.left") { opened = nil; refresh() }
+                        .help("Back to Deleted Objects")
                         .disabled(busy)
                 }
-                Image(systemName: listingDeleted ? "trash" : "clock.arrow.circlepath")
-                    .font(.system(size: 20)).foregroundStyle(theme.accent.color)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(listingDeleted ? "Deleted objects in this folder and subfolders" : "Version history")
-                        .font(SBFont.ui(15, .semibold))
-                    Text(location).font(SBFont.mono(11.5)).foregroundStyle(theme.textSecondary.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(listingDeleted ? "In this folder and its subfolders" : "Versions of one object")
+                        .font(.headline)
+                    Text(location)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1).truncationMode(.middle).help(location)
                 }
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                    .modifier(FileControlHover(help: "Refresh")).disabled(busy)
+                Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
+                    .help("Refresh")
+                    .disabled(busy)
             }
-            .padding(.vertical, 14)
-            Divider1(theme.border)
+            .borderlessIcons()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            Divider()
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(entries) { entry in
@@ -62,39 +63,33 @@ struct S3VersionsWindow: View {
                             busy = true
                             request = UUID()
                         }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28, horizontalPadding: 14))
                         .padding(.vertical, 8)
                     }
                 }
-                .padding(.trailing, 12)
-                .padding(.vertical, 8)
+                .padding(10)
             }
             .id(location)
-            .frame(height: 288)
-            .background(ThinScroller(isDark: theme.isDark))
+            .frame(height: 300)
             .overlay {
                 if entries.isEmpty && cursor == nil && !busy && failure == nil {
-                    Text(listingDeleted ? "No deleted objects found." : "No versions found for this object.")
-                        .foregroundStyle(theme.textSecondary.color)
+                    EmptyNotice(listingDeleted ? "No Deleted Objects" : "No Versions",
+                                symbol: listingDeleted ? "trash" : "clock.arrow.circlepath",
+                                detail: listingDeleted ? "Nothing in this folder has been deleted."
+                                                       : "The server keeps none for this object.")
                 }
             }
-            Divider1(theme.border)
-            HStack {
-                Text(failure ?? footer)
-                    .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(3).help(failure ?? footer)
-                Spacer()
-                Button("OK") { dismiss() }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 16, filled: true))
-                    .keyboardShortcut(.cancelAction)
+            Divider()
+            HStack(spacing: 12) {
+                if let failure { FormProblem(failure).lineLimit(3).help(failure) } else { FormNote(footer) }
+                Button("Done") { dismiss() }
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
             }
-            .frame(height: 64)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 18)
         .frame(width: 590)
-        .font(SBFont.ui(13))
         .foregroundStyle(theme.text.color)
-        .background(theme.chrome.color)
         .task(id: request) { await load() }
         .alert("Restore this version?", isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
@@ -137,10 +132,11 @@ struct S3VersionsWindow: View {
                 Text(entry.key).lineLimit(1).truncationMode(.middle).help(entry.key)
                 Spacer()
                 Text(date(entry)).foregroundStyle(theme.textSecondary.color)
-                Image(systemName: "chevron.right").font(.caption)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.textSecondary.color)
             }
             .padding(10)
-            .background(theme.accent.color.opacity(hovered == entry.id ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .background((hovered == entry.id ? theme.selectedFill : Color.clear),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -152,38 +148,37 @@ struct S3VersionsWindow: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(date(entry)).font(SBFont.ui(13, .medium))
+                    Text(date(entry)).fontWeight(.medium)
                     if entry.deleted {
                         Text(entry.latest ? "Deleted" : "Delete marker")
                     } else {
                         Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
-                        if entry.latest { Text("Current").foregroundStyle(theme.accent.color) }
+                        if entry.latest { Label("Current", systemImage: "checkmark.circle.fill").imageScale(.small) }
                     }
                 }
                 if entry.versionID != "null" {
                     HStack(spacing: 4) {
-                        Text(entry.versionID).font(SBFont.mono(11)).lineLimit(1)
+                        Text(entry.versionID).font(.subheadline.monospaced()).lineLimit(1)
                             .truncationMode(.middle).textSelection(.enabled).help(entry.versionID)
-                        PropertyCopyButton(value: entry.versionID, label: "Copy Version ID", theme: theme)
+                        CopyButton(value: entry.versionID, label: "Copy Version ID")
                     }
                     .foregroundStyle(theme.textSecondary.color)
                 }
             }
             Spacer(minLength: 0)
             if !entry.deleted {
-                Button {
+                Button("Download to Downloads", systemImage: "arrow.down.to.line") {
                     do {
                         guard let storage else { throw SFTPError.notReady }
                         browser.download(try storage.versionFile(entry, in: location))
                         dismiss()
                     } catch { failure = String(describing: error) }
-                } label: { Image(systemName: "arrow.down.to.line") }
-                .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 26, height: 26)))
-                .modifier(FileControlHover(help: "Download to Downloads")).accessibilityLabel("Download to Downloads")
+                }
+                .borderlessIcons()
+                .help("Download to Downloads")
                 .disabled(busy)
                 if showsRestoreColumn {
                     Button("Restore…") { confirming = entry }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 26, horizontalPadding: 10))
                         .disabled(busy || entry.latest)
                         .opacity(entry.latest ? 0 : 1)
                         .accessibilityHidden(entry.latest)
@@ -192,7 +187,7 @@ struct S3VersionsWindow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
-        .background(theme.accent.color.opacity(entry.latest ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 7))
+        .background(entry.latest ? theme.inset.color : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private func refresh() {

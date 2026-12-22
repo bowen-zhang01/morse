@@ -1,8 +1,110 @@
 import AppKit
 import SwiftUI
 
-/// Label above a form control, at the design's caption size.
-struct FormLabel: View {
+/// What every form window is made of: a grouped form that scrolls, and under
+/// it the buttons, always in reach.
+struct FormScaffold<Fields: View, Actions: View>: View {
+    var width: CGFloat = 560
+    /// As tall as its fields when `nil`.
+    var height: CGFloat?
+    @ViewBuilder var fields: Fields
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form { fields }
+                .formStyle(.grouped)
+                .fixedSize(horizontal: false, vertical: height == nil)
+            Divider()
+            HStack(spacing: 8) { actions }
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .frame(width: width, height: height)
+    }
+}
+
+/// A row of a form: what it is on the left, its control on the right. The
+/// controls share one width, so the fields line up down the form.
+struct FormRow<Content: View>: View {
+    var label: String
+    var width: CGFloat? = FormMetrics.controlWidth
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) { content }
+                .frame(width: width, alignment: .leading)
+        } label: {
+            Text(label)
+        }
+    }
+}
+
+/// A row that only tells something: its name, and its value at the other end.
+/// `LabeledContent(_:value:)` with the app's secondary text for the value: the
+/// form's own is 3.9:1 on a light one.
+struct ValueRow: View {
+    @Environment(\.theme) private var theme
+    private let label: String
+    private let value: String
+
+    init(_ label: String, _ value: String) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        LabeledContent(label) { Text(value).foregroundStyle(theme.textSecondary.color) }
+    }
+}
+
+/// A row's label with a line under it on what it does, for a form to set: the
+/// first text is the row's name and the second its caption.
+struct CaptionedLabel: View {
+    @Environment(\.theme) private var theme
+    private let title: String
+    private let caption: String
+
+    init(_ title: String, _ caption: String) {
+        self.title = title
+        self.caption = caption
+    }
+
+    var body: some View {
+        Text(title)
+        Text(caption).foregroundStyle(theme.textSecondary.color)
+    }
+}
+
+enum FormMetrics {
+    static let controlWidth: CGFloat = 330
+    static let portWidth: CGFloat = 64
+}
+
+/// One choice of a few, as a segmented control across a row's control width.
+struct FormChoice<Option: Identifiable & Hashable>: View {
+    var title: String
+    /// What VoiceOver calls it, where the title alone could be any of several.
+    var spokenTitle: String?
+    var options: [Option]
+    @Binding var selection: Option
+    var label: (Option) -> String
+
+    var body: some View {
+        FormRow(label: title) {
+            Picker(spokenTitle ?? title, selection: $selection) {
+                ForEach(options) { Text(label($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+}
+
+/// A line of explanation in a form, under what it explains.
+struct FormNote: View {
     @Environment(\.theme) private var theme
     private let text: String
 
@@ -10,53 +112,76 @@ struct FormLabel: View {
 
     var body: some View {
         Text(text)
-            .font(SBFont.ui(12.5))
+            .font(.subheadline)
             .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// What keeps a form from being saved, said where it can be put right.
+struct FormProblem: View {
+    @Environment(\.theme) private var theme
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.subheadline)
+            .foregroundStyle(theme.danger.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+    }
+}
+
+/// A label over its control, for the cards laid over a tab, which are too
+/// narrow to put the two side by side.
 struct FormField<Content: View>: View {
+    @Environment(\.theme) private var theme
     var label: String
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FormLabel(label)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.callout)
+                .foregroundStyle(theme.textSecondary.color)
             content
         }
     }
 }
 
-/// Text input matching the design's well, with the accent ring the mockup
-/// shows on the field being edited.
+/// A text field with its bezel and focus ring, in a form where a row gives it
+/// its label.
 struct SBTextField: View {
-    @Environment(\.theme) private var theme
     @Binding var text: String
     var placeholder: String
-    var font: Font
-    var isSecure: Bool = false
+    /// What VoiceOver calls it.
+    var label = ""
+    /// Set in SF Mono, for what is compared or copied character by character:
+    /// a host, a user, a path.
+    var isMono = false
+    var isSecure = false
     /// Takes the keyboard when it appears: a question asked inside a tab has
     /// no window of its own to pick a first field.
     var focusOnAppear = false
-    /// The ring follows the keyboard. It used to be a flag the form set on
-    /// its first field, so it stayed there while Tab moved on.
     @FocusState private var isFocused: Bool
 
     var body: some View {
         Group {
             if isSecure {
-                SecureField(placeholder, text: $text)
+                SecureField(label, text: $text, prompt: Text(verbatim: placeholder))
             } else {
-                TextField(placeholder, text: $text)
+                TextField(label, text: $text, prompt: Text(verbatim: placeholder))
             }
         }
-        .textFieldStyle(.plain)
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(isMono ? .body.monospaced() : .body)
+        .multilineTextAlignment(.leading)
         .focused($isFocused)
-        .font(font)
-        .foregroundStyle(theme.text.color)
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(FieldBackground(theme: theme, focused: isFocused))
         .onAppear {
             // After the view is in the window, or the request goes nowhere.
             if focusOnAppear { DispatchQueue.main.async { isFocused = true } }
@@ -64,65 +189,59 @@ struct SBTextField: View {
     }
 }
 
-/// Quiet panel used for explanatory notes inside a sheet.
-struct InsetNote: View {
+/// Host and port on one line, as they are said together.
+struct AddressFields: View {
     @Environment(\.theme) private var theme
-    var text: String
+    @Binding var host: String
+    @Binding var port: String
+    var hostPlaceholder: String
+    var portPlaceholder: String
+    var hostLabel = "Host"
+    var portLabel = "Port"
 
     var body: some View {
-        Text(text)
-            .font(SBFont.ui(12.5))
-            .foregroundStyle(theme.textFaint.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(theme.inset.color)
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.border.color, lineWidth: 1))
-            )
+        SBTextField(text: $host, placeholder: hostPlaceholder, label: hostLabel, isMono: true)
+        Text(verbatim: ":").foregroundStyle(theme.textSecondary.color).accessibilityHidden(true)
+        SBTextField(text: $port, placeholder: portPlaceholder, label: portLabel, isMono: true)
+            .frame(width: FormMetrics.portWidth)
     }
 }
 
-/// Title, optional subtitle and a rule — shared by every sheet.
-struct SheetHeader<Trailing: View>: View {
-    @Environment(\.theme) private var theme
+/// A path that can be typed or chosen.
+struct PathField: View {
+    @Binding var path: String
+    var placeholder: String
+    var label: String
+    var choose: (String) -> String?
+
+    var body: some View {
+        SBTextField(text: $path, placeholder: placeholder, label: label, isMono: true)
+        Button("Choose…") { if let chosen = choose(path) { path = chosen } }
+            .accessibilityLabel("Choose \(label.prefix(1).lowercased() + label.dropFirst())…")
+    }
+}
+
+/// The groups a session or a group can be put in, as a pop-up menu indented
+/// like the sidebar.
+struct GroupPicker: View {
+    @Environment(SessionStore.self) private var sessionStore
     var title: String
-    var subtitle: String? = nil
-    var horizontalPadding: CGFloat
-    /// Beside the title, at the trailing edge: the session form's SSH / RDP.
-    @ViewBuilder var trailing: Trailing
+    @Binding var selection: String?
+    /// Groups can stand at the top level; sessions cannot.
+    var offersTopLevel = false
+    /// A group and all inside it, which cannot be put inside itself.
+    var leavingOut: Set<String> = []
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(SBFont.ui(18, .semibold))
-                    .foregroundStyle(theme.text.color)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(SBFont.ui(13))
-                        .foregroundStyle(theme.textFaint.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        Picker(title, selection: $selection) {
+            if offersTopLevel {
+                Text("Top Level").tag(String?.none)
+                Divider()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
+            ForEach(sessionStore.groupOptions().filter { !leavingOut.contains($0.id) }, id: \.id) { option in
+                Text(String(repeating: "    ", count: option.depth) + option.name).tag(String?.some(option.id))
+            }
         }
-        .padding(.horizontal, horizontalPadding)
-        // The form window's titlebar sits above this as safe area, so only a
-        // small gap is needed; 22 was right for a sheet, which has no titlebar.
-        .padding(.top, 4)
-        .padding(.bottom, 16)
-        .overlay(alignment: .bottom) { Divider1(theme.border) }
-    }
-}
-
-extension SheetHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String, horizontalPadding: CGFloat) {
-        self.init(title: title, subtitle: subtitle, horizontalPadding: horizontalPadding) { EmptyView() }
     }
 }
 
@@ -133,24 +252,20 @@ struct ColorSwatchRow: View {
     /// which also stops the parent's color reaching anything inside — and
     /// anything else is a palette color.
     @Binding var selection: String?
-    var surface: RGB
     /// The parent's color, when it has one. Only then is inheriting a choice
     /// of its own; otherwise it looks and acts exactly like no color.
     var inherited: RGB?
-    var diameter: CGFloat = 28
+    var diameter: CGFloat = 20
 
     var body: some View {
-        // Spread across the form's width, first swatch at the leading edge
-        // and last at the trailing one. Packed at 6pt they left the right
-        // third of the row empty, and the row looked shifted left.
-        JustifiedRow(minSpacing: 6) {
+        HStack(spacing: 9) {
             if let inherited {
                 swatch(isOn: selection == nil, label: "Inherit from parent") {
                     selection = nil
                 } content: {
                     Circle()
-                        .strokeBorder(theme.textMuted.color, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
-                        .overlay(Circle().fill(inherited.color).padding(8))
+                        .strokeBorder(theme.textSecondary.color, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                        .overlay(Circle().fill(inherited.color).padding(5))
                 }
             }
             ForEach(GroupColor.palette) { color in
@@ -160,10 +275,10 @@ struct ColorSwatchRow: View {
                         selection = "none"
                     } content: {
                         Circle()
-                            .strokeBorder(theme.textMuted.color, lineWidth: 2)
+                            .strokeBorder(theme.textSecondary.color, lineWidth: 2)
                             .overlay(
                                 Rectangle()
-                                    .fill(theme.textMuted.color)
+                                    .fill(theme.textSecondary.color)
                                     .frame(width: 2, height: diameter - 6)
                                     .rotationEffect(.degrees(45))
                             )
@@ -211,7 +326,7 @@ struct ColorSwatchRow: View {
                 .frame(width: diameter, height: diameter)
                 .overlay {
                     if isOn {
-                        Circle().strokeBorder(surface.color, lineWidth: 2)
+                        Circle().strokeBorder(theme.window.color, lineWidth: 2)
                             .padding(-1)
                             .overlay(Circle().strokeBorder(theme.text.color, lineWidth: 2)
                                 .padding(-3))
@@ -223,140 +338,6 @@ struct ColorSwatchRow: View {
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-/// Lays its items out in one row across the width it is offered: the first at
-/// the leading edge, the last at the trailing edge, the gaps between them
-/// equal (and at least `minSpacing`).
-struct JustifiedRow: Layout {
-    var minSpacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let natural = sizes.reduce(0) { $0 + $1.width } + minSpacing * CGFloat(max(0, sizes.count - 1))
-        let height = sizes.map(\.height).max() ?? 0
-        return CGSize(width: max(natural, proposal.width ?? natural), height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let content = sizes.reduce(0) { $0 + $1.width }
-        let gap = sizes.count > 1
-            ? max(minSpacing, (bounds.width - content) / CGFloat(sizes.count - 1))
-            : 0
-        var x = bounds.minX
-        for (subview, size) in zip(subviews, sizes) {
-            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(size))
-            x += size.width + gap
-        }
-    }
-}
-
-/// The list of groups a session or group can live in, with "Top level" first
-/// when that is allowed.
-struct ParentGroupList: View {
-    @Environment(\.theme) private var theme
-    var options: [ParentOption]
-    @Binding var selection: String?
-
-    struct ParentOption: Identifiable, Hashable {
-        let id: String?
-        let label: String
-        let depth: Int
-        let colorID: String?
-        /// Greyed out because selecting it would move a group inside itself.
-        var isDisabled: Bool = false
-
-        var identifier: String { id ?? "__top__" }
-    }
-
-    var body: some View {
-        VStack(spacing: 1) {
-            ForEach(options, id: \.identifier) { option in
-                row(option)
-            }
-        }
-        .padding(4)
-        .background(FieldBackground(theme: theme, cornerRadius: 10))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Parent group")
-    }
-
-    private func row(_ option: ParentOption) -> some View {
-        let isOn = option.id == selection
-        let color = GroupColor.rgb(for: option.colorID)
-        let label = option.isDisabled ? theme.disabled : (isOn ? theme.text : theme.textSecondary)
-
-        return Button {
-            selection = option.id
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: color == nil ? "folder" : "folder.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle((option.isDisabled ? theme.disabled : (color ?? theme.textMuted)).color)
-                Text(option.label)
-                    .font(SBFont.ui(13))
-                    .foregroundStyle(label.color)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 10 + CGFloat(option.depth) * 18)
-            .padding(.trailing, 10)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isOn ? theme.selectedStrong.color : Color.clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(option.isDisabled)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-/// The pill of mutually exclusive options the mockup draws for "Authentication".
-///
-/// Shared rather than inlined because a jump host picks its auth the same way
-/// the session does, only smaller — the defaults here are the session's sizes,
-/// so that block looks exactly as it did before this was extracted.
-struct SegmentedPicker<Option: Identifiable & Hashable>: View {
-    @Environment(\.theme) private var theme
-    var options: [Option]
-    @Binding var selection: Option
-    var label: (Option) -> String
-    var title: String
-    var height: CGFloat = 32
-    var fontSize: CGFloat = 13
-    var segmentCornerRadius: CGFloat = 7
-    var cornerRadius: CGFloat = 10
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(options) { option in
-                let isOn = option == selection
-                Button { selection = option } label: {
-                    Text(label(option))
-                        .font(SBFont.ui(fontSize, .medium))
-                        .foregroundStyle((isOn ? theme.text : theme.textFaint).color)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: height)
-                        .background(
-                            RoundedRectangle(cornerRadius: segmentCornerRadius, style: .continuous)
-                                .fill(isOn ? theme.selectedStrong.color : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .background(FieldBackground(theme: theme, cornerRadius: cornerRadius))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
     }
 }
 

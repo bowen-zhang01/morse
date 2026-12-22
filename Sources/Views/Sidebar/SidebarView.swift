@@ -1,14 +1,13 @@
 import SwiftUI
 
-
+/// The machines: search, the pinned ones, and the tree of groups. Nothing else
+/// lives here — what a machine holds is the inspector's — so the way to the
+/// next machine is always in sight.
 struct SidebarView: View {
     @Environment(\.theme) private var theme
     @Environment(SessionStore.self) private var sessionStore
     @Environment(AppState.self) private var appState
     @Environment(ConnectionStore.self) private var connectionStore
-    /// Which edge of the window the sidebar is on; the tab rail keeps to the
-    /// window's edge either way.
-    var side: ThemeStore.SidebarSide = .left
 
     @State private var search = ""
     /// Rows waiting for the user to confirm they should be deleted.
@@ -22,18 +21,19 @@ struct SidebarView: View {
     @State private var reveal: String?
 
     var body: some View {
-        @Bindable var appState = appState
-        let rail = SidebarTabRail(selection: $appState.sidebarTab, side: side,
-                                  showsLocalFiles: connectionStore.active?.kind.isFileBrowser == true)
+        VStack(spacing: 0) {
+            SidebarSearchField(text: $search, onMoveDown: enterList)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
 
-        HStack(spacing: 0) {
-            if side == .left {
-                rail
-                panel
+            if sessionStore.isEmpty {
+                emptyTree
             } else {
-                panel
-                rail
+                tree
             }
+        }
+        .toolbar {
+            ToolbarItem { addMenu }
         }
         .alert(deletionTitle, isPresented: Binding(
             get: { pendingDeletion != nil },
@@ -46,38 +46,16 @@ struct SidebarView: View {
         }
     }
 
-    /// The session list stays mounted, hidden, while the SFTP tab shows:
-    /// built again on the way back it started at the top, and a long list
-    /// lost the place it was scrolled to.
-    private var panel: some View {
-        let showsSessions = appState.sidebarTab == .sessions
-        return ZStack {
-            VStack(spacing: 14) {
-                searchField
-
-                if sessionStore.isEmpty {
-                    emptyTree
-                } else {
-                    tree
-                }
-
-                footer
-            }
-            .opacity(showsSessions ? 1 : 0)
-            .allowsHitTesting(showsSessions)
-            .accessibilityHidden(!showsSessions)
-
-            switch appState.sidebarTab {
-            case .sessions: EmptyView()
-            case .files: FilesPanel(side: side)
-            case .snippets: SnippetsPanel()
-            }
+    /// Everything that can be added, in one place at the top of the list it is
+    /// added to.
+    private var addMenu: some View {
+        Menu {
+            creationItems
+        } label: {
+            Label("Add", systemImage: "plus")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 12)
-        .onChange(of: showsSessions) {
-            if !showsSessions { keyboard.release() }
-        }
+        .menuIndicator(.hidden)
+        .help("Add a session or a group, or connect to an address")
     }
 
     private var deletionTitle: String {
@@ -137,8 +115,6 @@ struct SidebarView: View {
         }
     }
 
-    /// Stored passwords go with their sessions. Key passphrases stay: they
-    /// belong to a key file that other sessions may still use.
     /// The copy lands right after the original with its name open for
     /// editing, as Finder's Duplicate does, and connects as the original
     /// does: the saved passwords come along.
@@ -151,6 +127,8 @@ struct SidebarView: View {
         startRename(item)
     }
 
+    /// Stored passwords go with their sessions. Key passphrases stay: they
+    /// belong to a key file that other sessions may still use.
     private func confirmDeletion() {
         guard let items = pendingDeletion else { return }
         pendingDeletion = nil
@@ -169,59 +147,24 @@ struct SidebarView: View {
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.textMuted.color)
-
-            TextField("Search sessions", text: $search)
-                .textFieldStyle(.plain)
-                .font(SBFont.ui(12.5))
-                .foregroundStyle(theme.text.color)
-                .onExitCommand { search = "" }
-                .onKeyPress(.downArrow) { enterList() ? .handled : .ignored }
-
-            if !search.isEmpty {
-                Button { search = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.textMuted.color)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(FieldBackground(theme: theme, cornerRadius: 7))
-        .accessibilityLabel("Search sessions")
-    }
-
     private var emptyTree: some View {
-        VStack(spacing: 8) {
-            Text("No sessions yet")
-                .font(SBFont.ui(13, .medium))
-                .foregroundStyle(theme.text.color)
-            Text("Saved servers show up here.")
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textMuted.color)
-                .lineSpacing(6)
-                .multilineTextAlignment(.center)
-            Button("Import from ~/.ssh/config") {
-                Task { await appState.importSSHConfig(into: sessionStore) }
+        EmptyNotice("No Sessions", symbol: "server.rack", detail: "The machines you save appear here.") {
+            // One under the other: side by side they are wider than the
+            // column, and pushed the search field out with them.
+            VStack(spacing: 8) {
+                Button("New Session…") { appState.route = .newSession(parentGroupID: nil) }
+                Button("Import from ~/.ssh/config") {
+                    Task { await appState.importSSHConfig(into: sessionStore) }
+                }
+                .disabled(appState.isImporting)
             }
-            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, fontSize: 12.5, filled: true))
-            .disabled(appState.isImporting)
-            .padding(.top, 6)
         }
-        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .contextMenu { blankAreaMenu }
     }
 
-    /// What the Sessions tab lists, top to bottom.
+    /// What the sidebar lists, top to bottom.
     private struct Listing {
         var pinned: [SessionRowData]
         var rows: [SidebarRow]
@@ -273,12 +216,17 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if !pinned.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
-                        sectionHeader(title: "Pinned", symbol: "pin.fill")
+                        Text("Pinned")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .padding(.leading, SessionStore.indentBase)
+                            .frame(height: SidebarMetrics.headerHeight)
+                            .accessibilityAddTraits(.isHeader)
                         ForEach(pinned) { row in
                             PinnedRowView(
                                 row: row,
                                 isSelected: sessionStore.selection == .session(row.id, inPinned: true),
-                                isLive: connectionStore.liveTab(for: row.session) != nil,
+                                status: status(of: row.session),
                                 onSelect: { sessionStore.select(session: row.id, inPinned: true) },
                                 onConnect: { connect(row.id, newTab: false, inPinned: true) },
                                 onConnectInNewTab: { connect(row.id, newTab: true, inPinned: true) },
@@ -296,11 +244,8 @@ struct SidebarView: View {
                 }
 
                 if let matches, matches.isEmpty {
-                    Text("No sessions match “\(search.trimmingCharacters(in: .whitespaces))”")
-                        .font(SBFont.ui(12))
-                        .foregroundStyle(theme.textMuted.color)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
+                    EmptyNotice("No Results for “\(search.trimmingCharacters(in: .whitespaces))”", symbol: "magnifyingglass",
+                                detail: "Check the spelling or try a new search.")
                 }
 
                 // Lazy so a long host list does not lay out every row that is
@@ -319,6 +264,7 @@ struct SidebarView: View {
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
             .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
         }
         // The rows' own menus win over this one; it answers everywhere else,
@@ -327,11 +273,17 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
+    private var creationItems: some View {
+        Button("New Session…", systemImage: "server.rack") { appState.route = .newSession(parentGroupID: nil) }
+        Button("New Group…", systemImage: "folder.badge.plus") { appState.route = .newGroup(parentGroupID: nil) }
+        Divider()
+        Button("Connect to Address…", systemImage: "bolt") { appState.route = .quickConnect }
+        Button("New Local Terminal", systemImage: "apple.terminal") { connectionStore.openLocalTerminal() }
+    }
+
+    @ViewBuilder
     private var blankAreaMenu: some View {
-        Button("New Session…") { appState.route = .newSession(parentGroupID: nil) }
-        Button("New Group…") { appState.route = .newGroup(parentGroupID: nil) }
-        Button("Quick Connect…") { appState.route = .quickConnect }
-        Button("New Local Terminal") { connectionStore.openLocalTerminal() }
+        creationItems
         Divider()
         Button("Import Sessions…") { appState.route = .sessionTransfer(.importFile(groupID: sessionStore.selectedGroupID)) }
         Button("Export Sessions…") { appState.route = .sessionTransfer(.export(groupID: nil)) }
@@ -427,7 +379,7 @@ struct SidebarView: View {
             SessionRowView(
                 row: data,
                 isPinned: sessionStore.isPinned(data.id),
-                isLive: connectionStore.liveTab(for: data.session) != nil,
+                status: status(of: data.session),
                 onConnect: { connect(data.id, newTab: false) },
                 onConnectInNewTab: { connect(data.id, newTab: true) },
                 onTogglePin: { sessionStore.togglePin(data.id) },
@@ -485,41 +437,11 @@ struct SidebarView: View {
         connectionStore.connect(sessionID: id, in: sessionStore, newTab: newTab)
     }
 
-    private func sectionHeader(title: String, symbol: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .semibold))
-            Text(title.uppercased())
-                .font(SBFont.ui(11, .semibold))
-                .kerning(0.88)
-        }
-        .foregroundStyle(theme.textMuted.color)
-        .padding(.horizontal, 8)
-        .padding(.bottom, 2)
+    /// Of the tab the machine is open in; a tab whose connection has ended
+    /// leaves it as not connected.
+    private func status(of session: Session) -> MachineTile.Status {
+        connectionStore.liveTab(for: session)?.tileStatus ?? .idle
     }
-
-    /// Session and Group, empty tree or not: a first launch offered only
-    /// "Add session", and nothing on screen made a group.
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Button {
-                appState.route = .newSession(parentGroupID: nil)
-            } label: {
-                Label("Session", systemImage: "plus")
-                    .labelStyle(InlineIconLabelStyle(spacing: 6, iconSize: 11))
-            }
-            .buttonStyle(DashedButtonStyle(theme: theme))
-
-            Button {
-                appState.route = .newGroup(parentGroupID: nil)
-            } label: {
-                Label("Group", systemImage: "folder.badge.plus")
-                    .labelStyle(InlineIconLabelStyle(spacing: 6, iconSize: 11))
-            }
-            .buttonStyle(DashedButtonStyle(theme: theme))
-        }
-    }
-
 }
 
 /// Strip under the last row that pulls a group back out to the top level.
@@ -550,20 +472,5 @@ private struct RootDropZone: View {
                 )
             }
             .accessibilityLabel("Move to top level")
-    }
-}
-
-/// Keeps the glyph and the text on one line at the sizes the design uses;
-/// `.titleAndIcon` would inherit the system label metrics instead.
-struct InlineIconLabelStyle: LabelStyle {
-    var spacing: CGFloat = 6
-    var iconSize: CGFloat = 12
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: spacing) {
-            configuration.icon
-                .font(.system(size: iconSize, weight: .medium))
-            configuration.title
-        }
     }
 }

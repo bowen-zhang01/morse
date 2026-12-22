@@ -10,17 +10,17 @@ struct TerminalFindTests {
         let connections = ConnectionStore()
         let first = Connection(sessionID: nil, title: "First", address: "", keyDescription: "")
         connections.add(first)
-        func width(for status: AppState.FindStatus, query: String = "") -> CGFloat {
+        func width(for status: AppState.FindStatus, query: String = "", in room: CGFloat = 900) -> CGFloat {
             let state = AppState()
             state.findQuery = query
             state.findStatus = status
             let view = FindBar(theme: .graphite, terminal: first.terminalView)
                 .environment(state)
                 .environment(connections)
-            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 900, height: 300)).width
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: room, height: 300)).width
         }
         let empty = width(for: .idle)
-        #expect(empty <= 336)
+        #expect(empty <= 360)
         #expect(width(for: .notFound, query: String(repeating: "abc", count: 40)) == empty)
         #expect(width(for: .found(1), query: "abc") == empty)
 
@@ -29,8 +29,12 @@ struct TerminalFindTests {
         connections.focus(pane: 0)
         connections.toggleBroadcast()
         let broadcast = width(for: .idle)
-        #expect(broadcast > empty && broadcast <= 360)
+        #expect(broadcast > empty && broadcast <= 384)
         #expect(width(for: .found(2), query: "abc") == broadcast)
+
+        // In the narrowest pane, between its edge and the scroll bar.
+        let room = Metrics.minimumPaneWidth - 28
+        #expect(width(for: .found(2), query: "abc", in: room) <= room, "it runs out of a narrow pane")
     }
 
     private func highlights(_ view: SSHTerminalView, rows: Range<Int>) -> [Int: IndexSet] {

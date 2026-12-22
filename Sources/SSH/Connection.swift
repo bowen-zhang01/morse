@@ -55,8 +55,10 @@ final class Connection: Identifiable {
         didSet { if watchesLoad != oldValue { updateLoadWatch() } }
     }
     /// The server has no /proc to read; asking again would not change that.
-    @ObservationIgnored private(set) var loadIsUnsupported = false
+    private(set) var loadIsUnsupported = false
     @ObservationIgnored private var loadWatch: ServerLoadWatch?
+    /// The server's shell has been seen running — see `stopLoadWatchAfterShell`.
+    @ObservationIgnored private var hasSeenShell = false
     /// ssh has logged in to the target (see `watchForLogin`).
     private(set) var isLoggedIn = false
     /// It got that far on this run, even if it has ended since.
@@ -164,7 +166,11 @@ final class Connection: Identifiable {
             // A `cd` takes effect on Return; the Files tab may want to follow.
             self?.browser?.terminalMayHaveMoved()
         }
-        terminalView.onUserInput = { [weak self] data in self?.onInput?(data) }
+        terminalView.onUserInput = { [weak self] data in
+            self?.onInput?(data)
+            // `exit` and ⌃D.
+            if data.contains(13) || data.contains(4) { self?.shellMayHaveEnded() }
+        }
         terminalView.onUserPaste = { [weak self] text in self?.onPaste?(text) }
         terminalView.onOutput = { [weak self] data in self?.log?.append(Array(data)) }
         desktop?.log = { [weak self] line in
@@ -303,6 +309,7 @@ final class Connection: Identifiable {
         self.plan = plan
         isLoggedIn = false
         didLogIn = false
+        hasSeenShell = false
         stopLoadWatch()
         serverLoad = nil
         serverLoadHistory.removeAll()
@@ -531,7 +538,7 @@ final class Connection: Identifiable {
 
     /// The tab's file browser, made the first time the Files panel shows it.
     @ObservationIgnored private var browser: FileBrowser?
-    var preservesSidebarOnLogin = false
+    var preservesInspectorOnLogin = false
     var hasFileConflict = false
     var initialFileDirectory: String?
     var rememberedFileDirectory: String? { browser?.path ?? initialFileDirectory }
@@ -667,15 +674,19 @@ final class Connection: Identifiable {
         stopFileBrowser()
         s3Client = nil
         stopFileAccess()
-        // SwiftTerm stops watching the process the moment `terminate` signals
-        // it, and the tab's own watch goes here: without this nobody called
-        // `waitpid`, and each closed tab left a zombie until Termstead quit.
-        if exitWatch != nil { ProcessReaper.shared.collect(terminalView.process.shellPid) }
+        // Watched means started and not collected yet, whatever SwiftTerm says:
+        // to it a process is over once the terminal has no more to read.
+        let process = exitWatch == nil ? 0 : terminalView.process.shellPid
         exitWatch?.cancel()
         exitWatch = nil
         desktop?.stop()
         vnc?.stop()
-        if state.isRunning, terminalView.process.running { terminalView.terminate() }
+        // Its terminal goes first: ssh does not exit before all it has printed
+        // is read, or the terminal closed.
+        if process > 0, terminalView.process.running { terminalView.terminate() }
+        // Last, since from here on the reaper alone may signal the process:
+        // nobody else can tell whether its number is still its own.
+        if isLocalShell { ProcessReaper.shared.collect(process) } else { ProcessReaper.shared.end(process) }
         removeWorkDirectory()
     }
 
@@ -817,6 +828,7 @@ final class Connection: Identifiable {
                 serverLoadHistory.append(.init(time: now, cpu: load.cpu, memory: load.memoryShare,
                                                receive: load.receiveRate, send: load.sendRate))
                 ServerLoad.trimHistory(&serverLoadHistory, endingAt: now)
+                stopLoadWatchAfterShell()
             },
             onUnsupported: { [weak self] in
                 self?.loadIsUnsupported = true
@@ -830,6 +842,29 @@ final class Connection: Identifiable {
     private func stopLoadWatch() {
         loadWatch?.stop()
         loadWatch = nil
+    }
+
+    /// ssh stays connected for as long as a channel is open, and those that read
+    /// the load never close by themselves: `exit` in the tab in front ended the
+    /// shell and nothing else. ssh does not say that the shell is gone, but it
+    /// reads the terminal raw only while there is one.
+    private func stopLoadWatchAfterShell() {
+        var mode = termios()
+        guard loadWatch != nil, tcgetattr(terminalView.process.childfd, &mode) == 0 else { return }
+        if mode.c_lflag & tcflag_t(ICANON) == 0 {
+            hasSeenShell = true
+        } else if hasSeenShell {
+            stopLoadWatch()
+        }
+    }
+
+    /// Looks sooner than the load's next reading would.
+    private func shellMayHaveEnded() {
+        guard loadWatch != nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            self?.stopLoadWatchAfterShell()
+        }
     }
 
     /// The code a shell would report: the exit status, or 128 + the signal.
@@ -1215,7 +1250,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
         alert.addButton(withTitle: "Paste")
         alert.addButton(withTitle: "Cancel")
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Don't ask again"
+        alert.suppressionButton?.title = "Don’t ask again"
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -1379,35 +1414,88 @@ final class SSHTerminalView: LocalProcessTerminalView {
     }
 }
 
-/// Collects the ssh of a tab that has gone, whenever it exits, without
-/// telling anyone: there is no tab left to tell.
+/// Ends and collects the process of a tab that has gone, without telling
+/// anyone: there is no tab left to tell.
+///
+/// SwiftTerm stops watching a process the moment it signals it, and so does
+/// the tab as it closes: without this nobody called `waitpid`, and each closed
+/// tab left a zombie until Termstead quit.
+///
+/// Nor may anything stay connected behind a closed tab, and `SIGTERM` does not
+/// promise that. ssh answers it by telling the server goodbye, after whatever
+/// is still on its way there. When none of that gets out — the network is gone,
+/// with files on their way — it waits, still connected, for the minute that
+/// `ServerAliveInterval` allows.
 final class ProcessReaper: @unchecked Sendable {
     static let shared = ProcessReaper()
+
+    /// What is not gone by then is killed. An ssh that gets its goodbye out
+    /// needs some 10 ms.
+    static let grace: TimeInterval = 0.5
 
     private let queue = DispatchQueue(label: "com.pavelkhorenyan.Termstead.reaper")
     /// Touched only on `queue`. A source is kept until its process is
     /// collected: one let go stops watching.
     private var watching: [pid_t: any DispatchSourceProcess] = [:]
+    /// Those of them that `end` was given, also touched only on `queue`.
+    private var ending: Set<pid_t> = []
+    private let unfinished = DispatchGroup()
 
+    /// Collects a process that ends by itself, whenever it does. A shell whose
+    /// terminal has hung up may have its history to save.
     func collect(_ pid: pid_t) {
         guard pid > 0 else { return }
+        queue.async { [self] in watch(pid) }
+    }
+
+    /// Ends a process that leads a group of its own, as all in a terminal do,
+    /// and with it the rest of the group: the ssh to a jump host is a child of
+    /// the tab's, and so is what a `ProxyCommand` runs.
+    func end(_ pid: pid_t) {
+        guard pid > 0 else { return }
+        unfinished.enter()
         queue.async { [self] in
-            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-            source.setEventHandler { [self] in finish(pid) }
-            watching[pid] = source
-            source.resume()
-            // It may have exited before the watch began, and then nothing fires.
-            finish(pid)
+            guard ending.insert(pid).inserted else { return unfinished.leave() }
+            watch(pid)
+            guard let source = watching[pid] else { return }
+            kill(pid, SIGTERM)
+            queue.asyncAfter(deadline: .now() + Self.grace) { [self] in
+                // Collected since, the number may be somebody else's.
+                guard watching[pid] === source else { return }
+                kill(pid, SIGKILL)
+            }
         }
+    }
+
+    /// Waits until all that `end` was given is gone.
+    func waitForEnd() {
+        _ = unfinished.wait(timeout: .now() + Self.grace * 2)
+    }
+
+    private func watch(_ pid: pid_t) {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        source.setEventHandler { [self] in finish(pid) }
+        watching[pid] = source
+        source.resume()
+        // It may have exited before the watch began, and then nothing fires.
+        finish(pid)
     }
 
     /// Done once `waitpid` has it, or once there is nothing to collect —
     /// SwiftTerm may have got there first.
     private func finish(_ pid: pid_t) {
+        // Its group goes before it is collected: until then the number is taken,
+        // and `-pid` can only be the group it led.
+        var exited = siginfo_t()
+        if ending.contains(pid), waitid(P_PID, id_t(pid), &exited, WEXITED | WNOHANG | WNOWAIT) == 0,
+           exited.si_pid == pid {
+            kill(-pid, SIGKILL)
+        }
         var status: Int32 = 0
         let result = waitpid(pid, &status, WNOHANG)
         guard result == pid || (result == -1 && errno == ECHILD) else { return }
         watching.removeValue(forKey: pid)?.cancel()
+        if ending.remove(pid) != nil { unfinished.leave() }
     }
 }
 

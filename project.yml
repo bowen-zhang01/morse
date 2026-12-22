@@ -17,6 +17,7 @@ packages:
     path: Vendor/SwiftTerm
   # Updates outside the App Store: checks an appcast, downloads, verifies the
   # EdDSA signature, replaces the app and relaunches. A binary framework.
+  # Idle in this fork, which names no feed (Sources/AppUpdater.swift).
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     majorVersion: "2.6.0"

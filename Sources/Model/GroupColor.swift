@@ -99,9 +99,10 @@ struct GroupColor: Identifiable, Hashable, Sendable {
 
     static let minimumContrast = 4.5
 
-    static func readable(_ color: RGB, against backgrounds: [RGB], toward target: RGB) -> RGB {
+    static func readable(_ color: RGB, against backgrounds: [RGB], toward target: RGB,
+                         minimum: Double = minimumContrast) -> RGB {
         func reads(_ candidate: RGB) -> Bool {
-            backgrounds.allSatisfy { candidate.contrast(with: $0) >= minimumContrast }
+            backgrounds.allSatisfy { candidate.contrast(with: $0) >= minimum }
         }
         var step = 0.0
         while step <= 1 {
@@ -127,12 +128,4 @@ struct GroupColor: Identifiable, Hashable, Sendable {
         guard let swatch = swatch(for: id) else { return nil }
         return theme.isDark ? swatch.rgb : swatch.onLight
     }
-}
-
-extension RGB {
-    /// Alpha steps the mockup uses for group tints: `color + '26'` for a tile
-    /// background, `'59'` for a tree guide, `'80'` for an inactive tab line.
-    var tileFill: Color { color(0x26 / 255) }
-    var guideStroke: Color { color(0x59 / 255) }
-    var halfStrength: Color { color(0x80 / 255) }
 }

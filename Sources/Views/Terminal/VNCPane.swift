@@ -37,6 +37,8 @@ struct VNCPane: NSViewRepresentable {
     }
 }
 
+/// What a VNC tab asks: whether to trust a certificate, a login, a scale — and
+/// what went wrong with a copy of files.
 struct VNCQuestionView: View {
     @Environment(\.theme) private var theme
     var desktop: VNCDesktop
@@ -44,119 +46,99 @@ struct VNCQuestionView: View {
     @State private var password = ""
     @State private var save = true
     @State private var scale = "100"
+
     var body: some View {
         if let question = desktop.certificateQuestion {
-            ZStack {
-                theme.terminal.color.opacity(0.7)
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(question.changed ? "The VNC server's certificate has changed" : "Trust this VNC server?")
-                        .font(SBFont.ui(15, .semibold)).foregroundStyle(theme.text.color)
-                    Text("\(question.host):\(question.port)\n\(question.subject)")
-                        .font(SBFont.ui(13)).foregroundStyle(theme.textSecondary.color)
-                    Text(question.problem).font(SBFont.ui(13)).foregroundStyle(theme.ansiRed.color)
-                    Text("SHA-256\n\(question.fingerprint)").font(SBFont.mono(11.5))
-                        .foregroundStyle(theme.text.color).textSelection(.enabled)
-                    Text(question.changed
-                         ? "A different certificate was trusted before. Check the new fingerprint with the server administrator before continuing."
-                         : "Check the fingerprint with the server administrator. Termstead remembers certificates you trust.")
-                        .font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
-                    HStack {
-                        Spacer()
-                        Button("Cancel") { desktop.answerCertificate(trust: false) }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 32, horizontalPadding: 14))
-                            .keyboardShortcut(.cancelAction)
-                        Button(question.changed ? "Trust New Certificate" : "Trust") { desktop.answerCertificate(trust: true) }
-                            .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32, horizontalPadding: 16))
-                    }
-                }
-                .padding(22).frame(width: 440)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.chrome.color))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.border.color, lineWidth: 1))
-            }
+            QuestionCard { certificate(question) }
         } else if let question = desktop.loginQuestion {
-            ZStack {
-                theme.terminal.color.opacity(0.7)
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("VNC login to \(question.host)")
-                        .font(SBFont.ui(15, .semibold)).foregroundStyle(theme.text.color)
-                    if let problem = question.problem {
-                        Text(problem).font(SBFont.ui(13)).foregroundStyle(theme.ansiRed.color)
-                    }
-                    FormField(label: "User (ARD or TLS username login)") {
-                        SBTextField(text: $user, placeholder: "optional", font: SBFont.mono(13))
-                    }
-                    FormField(label: "Password") {
-                        SBTextField(text: $password, placeholder: "VNC password", font: SBFont.ui(14),
-                                    isSecure: true, focusOnAppear: true)
-                    }
-                    HStack(spacing: 10) {
-                        if question.canSave {
-                            Toggle("Save to Keychain", isOn: $save).toggleStyle(.checkbox).tint(theme.accent.color)
-                        }
-                        Spacer(minLength: 0)
-                        Button("Cancel") { desktop.cancelLogin() }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 32, horizontalPadding: 14))
-                            .keyboardShortcut(.cancelAction)
-                        Button("Log In") {
-                            desktop.answerLogin(user: user.trimmingCharacters(in: .whitespaces), password: password,
-                                                save: question.canSave && save)
-                        }
-                        .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32, horizontalPadding: 16))
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(password.isEmpty)
-                    }
-                    .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
-                }
-                .padding(22).frame(width: 440)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.chrome.color))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.border.color, lineWidth: 1))
-            }
-            .onChange(of: question, initial: true) { _, question in user = question.user; password = "" }
+            QuestionCard { login(question) }
+                .onChange(of: question, initial: true) { _, question in user = question.user; password = "" }
         } else if desktop.asksScale {
-            ZStack {
-                theme.terminal.color.opacity(0.7)
-                VStack(alignment: .leading, spacing: 14) {
-                    FormField(label: "Desktop scale (25–400%)") {
-                        SBTextField(text: $scale, placeholder: "100", font: SBFont.mono(13), focusOnAppear: true)
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Cancel") { desktop.asksScale = false }
-                            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 32, horizontalPadding: 14))
-                            .keyboardShortcut(.cancelAction)
-                        Button("Apply") {
-                            if let value = Int(scale), (25...400).contains(value) { desktop.setZoom(value) }
-                            desktop.asksScale = false
-                        }
-                        .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32, horizontalPadding: 16))
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(Int(scale).map { !(25...400).contains($0) } ?? true)
-                    }
-                }
-                .padding(22).frame(width: 300)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.chrome.color))
-                .foregroundStyle(theme.text.color)
-            }
-            .onAppear { scale = String(desktop.zoom == 0 ? 100 : desktop.zoom) }
+            QuestionCard(width: 300) { zoom }
+                .onAppear { scale = String(desktop.zoom == 0 ? 100 : desktop.zoom) }
         } else if let error = desktop.fileCopy?.error {
-            ZStack {
-                theme.terminal.color.opacity(0.7)
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Files could not be copied")
-                        .font(SBFont.ui(15, .semibold))
-                    Text(error).font(SBFont.ui(13)).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Spacer()
-                        Button("OK") { desktop.dismissFileCopy() }
-                            .buttonStyle(PrimaryButtonStyle(theme: theme, height: 32, horizontalPadding: 16))
-                            .keyboardShortcut(.defaultAction)
-                    }
+            QuestionCard(width: 400) {
+                QuestionTitle(text: "Files could not be copied", symbol: "exclamationmark.triangle.fill", isWarning: true)
+                Text(error).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer(minLength: 0)
+                    Button("OK") { desktop.dismissFileCopy() }
+                        .keyboardShortcut(.defaultAction)
                 }
-                .foregroundStyle(theme.text.color)
-                .padding(22).frame(width: 400)
-                .background(RoundedRectangle(cornerRadius: 12).fill(theme.chrome.color))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.border.color, lineWidth: 1))
+                .controlSize(.large)
             }
         }
+    }
+
+    @ViewBuilder
+    private func certificate(_ question: RDPDesktop.CertificateQuestion) -> some View {
+        QuestionTitle(text: question.changed ? "The VNC server’s certificate has changed" : "Trust this VNC server?",
+                      symbol: question.changed ? "exclamationmark.shield.fill" : "lock.shield",
+                      isWarning: question.changed)
+        Text(question.problem)
+            .foregroundStyle(theme.danger.color)
+            .fixedSize(horizontal: false, vertical: true)
+        CertificateDetails(server: "\(question.host):\(question.port)", subject: question.subject,
+                           fingerprint: question.fingerprint)
+        Text(question.changed
+             ? "A different certificate was trusted before. Check the new fingerprint with the server administrator before continuing."
+             : "Check the fingerprint with the server administrator. Termstead remembers certificates you trust.")
+            .font(.callout)
+            .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+        HStack {
+            Spacer(minLength: 0)
+            Button("Cancel") { desktop.answerCertificate(trust: false) }.keyboardShortcut(.cancelAction)
+            // No default button: trusting takes a click.
+            Button(question.changed ? "Trust the New Certificate" : "Trust") { desktop.answerCertificate(trust: true) }
+        }
+        .controlSize(.large)
+    }
+
+    @ViewBuilder
+    private func login(_ question: VNCDesktop.LoginQuestion) -> some View {
+        QuestionTitle(text: "Log in to \(question.host)", symbol: "person.badge.key")
+        if let problem = question.problem {
+            Text(problem).foregroundStyle(theme.danger.color)
+        }
+        // A Mac's Screen Sharing (ARD) and TLS logins with a name need one;
+        // VNC's own password has none.
+        FormField(label: "User") {
+            SBTextField(text: $user, placeholder: "Only for a Mac, or if the server asks")
+        }
+        FormField(label: "Password") {
+            SBTextField(text: $password, placeholder: "", isSecure: true, focusOnAppear: true)
+        }
+        HStack {
+            if question.canSave { Toggle("Save to Keychain", isOn: $save) }
+            Spacer(minLength: 0)
+            Button("Cancel") { desktop.cancelLogin() }.keyboardShortcut(.cancelAction)
+            Button("Log In") {
+                desktop.answerLogin(user: user.trimmingCharacters(in: .whitespaces), password: password,
+                                    save: question.canSave && save)
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(password.isEmpty)
+        }
+        .controlSize(.large)
+    }
+
+    @ViewBuilder
+    private var zoom: some View {
+        let value = Int(scale).flatMap { (25...400).contains($0) ? $0 : nil }
+        FormField(label: "Desktop scale (25–400%)") {
+            SBTextField(text: $scale, placeholder: "100", focusOnAppear: true)
+        }
+        HStack {
+            Spacer(minLength: 0)
+            Button("Cancel") { desktop.asksScale = false }.keyboardShortcut(.cancelAction)
+            Button("Apply") {
+                if let value { desktop.setZoom(value) }
+                desktop.asksScale = false
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(value == nil)
+        }
+        .controlSize(.large)
     }
 }

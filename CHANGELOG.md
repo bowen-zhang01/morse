@@ -7,6 +7,91 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+The interface is laid out anew after Apple's Human Interface Guidelines, and
+nothing stays connected behind a tab or a window that is closed. How Termstead
+connects, and what it can do once connected, has not changed.
+
+### Added
+
+- An inspector on the right (⌥⌘I) for the machine in front. Its state, CPU,
+  memory, disk and network stay in sight at the top; below them are pages for
+  its status in full, its files and your snippets. Its width is remembered,
+  and saved with a workspace.
+- Every machine has a tile in its group's color, filled while it is connected
+  and an outline while it is not — in the sidebar, on its tab and in the
+  inspector. A failed connection has a mark of its own on it.
+- Light and dark each have a terminal color scheme, picked in Settings, and
+  the app follows macOS or stays with the one you choose.
+- The welcome page lists the last six machines you connected to, or your
+  pinned ones before there are any.
+- Every control has a name for VoiceOver and Voice Control, and text keeps a
+  contrast of 4.5:1, or 7:1 with Increase Contrast on.
+- `scripts/build-local.sh` builds the app and its remote desktop engines with
+  the Command Line Tools alone, without Xcode, and `scripts/test-local.sh` runs
+  the tests the same way.
+
+### Changed
+
+- Sidebar, tabs, forms and Settings use macOS's own colors, type and controls,
+  with your accent color, and Liquid Glass from macOS 26 on. The eight color
+  schemes are the terminal's alone now. The choice made before is kept as the
+  terminal's scheme.
+- A toolbar holds what acts on the whole window: the sidebar, workspaces,
+  panes, broadcast input and the inspector. The window is named after the
+  machine in front, with its address below.
+- Files and snippets are pages of the inspector, beside the terminal, instead
+  of taking the place of the session list.
+- Session settings are one column of short sections: the address, how to log
+  in, then the rest. Return connects a new session; in a saved one it only
+  saves. A name already taken is said beside the field.
+- Closing the window quits Termstead, and asks first while something is
+  connected. The app used to go on without a window, and so did every
+  connection.
+- A selected session, group, file or folder is in your accent color while its
+  list has the keyboard, and gray while something else does.
+- Settings has panes for General, Appearance, Terminal and Files, and applies
+  each change as it is made, with nothing to save or cancel.
+- Broadcast Input is ⇧⌘I. ⌥⌘I shows and hides the inspector, as in other apps.
+- "Quick Connect" is "Connect to Address…" (still ⌘K).
+- Showing hidden files moved from a button into the file panel's view menu.
+- Return closes what Close was chosen for, once asked about a live connection.
+  No key deletes a workspace: that takes a click, as deleting a session does.
+- A group's context menu says "New Session…", as every other menu does.
+- For a session with no tab open, its settings offer Save & Connect, not Save &
+  Reconnect.
+- This fork does not look for updates: the original's would replace it.
+
+### Fixed
+
+- The ssh of a closed tab could stay connected for another minute: it says
+  goodbye only after whatever is still on its way to the server, and with the
+  network gone that went nowhere. Now it is gone half a second later at most.
+- Quitting left it to each ssh to end by itself. It now ends them all, those of
+  other workspaces and of port forwarding too, and waits until they are gone.
+- A closed tab left its jump host connected in the background when
+  `~/.ssh/config` shares connections (`ControlMaster` with `ControlPersist`).
+- `exit` on a Linux server ended the shell and not the connection while its load
+  was shown.
+- A window opened on the display that had the keyboard, not on the one it was
+  left on.
+- Save, Rename and Delete Workspace, chosen from the menu bar with Settings in
+  front, asked over Settings instead of the window they are about.
+- Lantinghei TC and fonts like it, with even Chinese characters and uneven
+  letters, were offered for the terminal.
+- A click on a pinned session's name or icon did nothing; only the space beside
+  them selected it.
+
+### Removed
+
+- The bar at the bottom of the window. Its figures are in the inspector, and
+  files on their way from a remote desktop and Retry after a failed save are
+  in the toolbar.
+- The tabs down the sidebar's edge, and the buttons at its foot: New Session
+  and New Group are under + above the list.
+- The option to have the sidebar on the right, where the inspector is now, and
+  the one to show the server's figures when pointing at them.
+- IBM Plex Sans. The app is set in the system's font.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added

@@ -10,9 +10,6 @@ struct TermsteadApp: App {
     @State private var connectionStore = ConnectionStore()
     @State private var updater = AppUpdater()
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    @Environment(\.openWindow) private var openWindow
-
-    static let appearanceWindowID = "appearance"
 
     init() {
         // No AppKit window restoration. Window frames are kept by `FrameKeeper`,
@@ -20,6 +17,9 @@ struct TermsteadApp: App {
         // brought the app up with no window at all, and a restored Settings
         // window came back modal before anything else could be used.
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+        // The app's tabs are its own. macOS's window tabs added a second "Show
+        // Tab Bar" to the View menu that had nothing to do with them.
+        NSWindow.allowsAutomaticWindowTabbing = false
         SBFont.verifyBundledFonts()
         let storage = SessionStorage.forThisLaunch()
         _storage = State(initialValue: storage)
@@ -36,18 +36,14 @@ struct TermsteadApp: App {
                     let state = appState
                     TransferNotifications.shared.onOpen = { [weak state] id in
                         state?.workspaceAction = .showTransfer(id)
-                        let window = NSApp.windows.first { window in
-                            window.titlebarAccessoryViewControllers.contains {
-                                $0.identifier?.rawValue == "sb.titlebar.actions"
-                            }
-                        }
-                        window?.deminiaturize(nil)
-                        window?.makeKeyAndOrderFront(nil)
+                        state?.mainWindow?.deminiaturize(nil)
+                        state?.mainWindow?.makeKeyAndOrderFront(nil)
                     }
                     appDelegate.connectionStore = connectionStore
                     appDelegate.themeStore = themeStore
                     appDelegate.appState = appState
                     appDelegate.tabMemoryKey = storage.tabMemoryKey
+                    appState.onMainWindow = appDelegate.quitWhenClosing
                 }
                 .environment(themeStore)
                 .environment(sessionStore)
@@ -56,37 +52,26 @@ struct TermsteadApp: App {
                 .environment(connectionStore)
                 .environment(appState)
                 .environment(\.theme, themeStore.current)
-                // WindowConfigurator sets the minimum for the whole window.
-                // A second height minimum here also needs room for the titlebar.
-                .frame(minWidth: Metrics.minWindowSize.width)
+                .frame(minHeight: Metrics.minWindowHeight)
         }
         .defaultSize(width: Metrics.defaultWindowSize.width,
                      height: Metrics.defaultWindowSize.height)
-        .windowStyle(.hiddenTitleBar)
         .commands {
             commands
             S3FileCommands()
         }
 
-        // A plain Window rather than a Settings scene: the Settings window
-        // keeps its own opaque titlebar, and this screen draws its own chrome.
-        // Titled Settings: it holds the terminal's behaviour as well as the
-        // look. The id keeps its old name so saved frames still apply.
-        Window("Settings", id: Self.appearanceWindowID) {
-            AppearanceView()
+        Settings {
+            SettingsView()
                 .environment(themeStore)
                 .environment(appState)
                 .environment(\.theme, themeStore.current)
         }
-        .windowStyle(.hiddenTitleBar)
-        // Sized by its content (which scrolls), so it cannot be dragged taller
-        // than the settings need or shorter than the footer.
-        .windowResizability(.contentSize)
     }
 
-    /// A form or Appearance is app-modal, but whether a SwiftUI menu command honours that is
+    /// A form is app-modal, but whether a SwiftUI menu command honours that is
     /// not documented, so everything that would reach past the form is
-    /// switched off while one is up.
+    /// switched off while one is up — and while Settings is the window in use.
     private var formIsOpen: Bool { appState.isModalOpen }
 
     /// Find searches a terminal's text; a remote desktop has none to search.
@@ -113,13 +98,10 @@ struct TermsteadApp: App {
             Button("About Termstead") { AboutPanel.show() }
         }
         CommandGroup(after: .appInfo) {
-            Button("Check for Updates…") { updater.checkForUpdates() }
-                .disabled(!updater.isActive || formIsOpen)
-        }
-        CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { openWindow(id: Self.appearanceWindowID) }
-                .keyboardShortcut(",", modifiers: .command)
-                .disabled(formIsOpen)
+            if AppUpdater.isAvailable {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.isActive || formIsOpen)
+            }
         }
         CommandGroup(replacing: .newItem) {
             Button("New Session…") { appState.route = .newSession(parentGroupID: nil) }
@@ -212,6 +194,18 @@ struct TermsteadApp: App {
             }
             .keyboardShortcut("b", modifiers: .command)
             .disabled(formIsOpen)
+            // ⌥⌘I is macOS's own shortcut for an inspector.
+            let inspectorShown = appState.showsInspector(in: connectionStore)
+            Button(inspectorShown ? "Hide Inspector" : "Show Inspector") {
+                appState.setInspector(shown: !inspectorShown, in: connectionStore)
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            .disabled(formIsOpen || connectionStore.presentsDesktop)
+            Picker("Inspector", selection: Binding(get: { appState.inspectorTab },
+                                                   set: { appState.showInspector($0, in: connectionStore) })) {
+                ForEach(AppState.InspectorTab.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(formIsOpen || connectionStore.presentsDesktop)
             Divider()
             Button("Bigger") { zoom(by: 1) }
                 .keyboardShortcut("+", modifiers: .command)
@@ -258,8 +252,7 @@ struct TermsteadApp: App {
             }
             .keyboardShortcut("f", modifiers: [.command, .control, .option])
             .disabled(formIsOpen || (!connectionStore.presentsDesktop && connectionStore.active?.vnc == nil))
-            // ⌘D and ⇧⌘D as in iTerm2; the same four layouts as the buttons
-            // beside the gear.
+            // ⌘D and ⇧⌘D as in iTerm2.
             ForEach(PaneLayout.allCases, id: \.self) { layout in
                 let button = Button(layout.title) { connectionStore.setLayout(layout) }
                     .disabled(formIsOpen || connectionStore.layout == layout)
@@ -269,11 +262,13 @@ struct TermsteadApp: App {
                 default: button
                 }
             }
-            // ⌥⌘I, as iTerm2's "Broadcast Input to All Panes".
+            // Beside ⌥⌘I, which iTerm2 broadcasts with: on a Mac that is the
+            // inspector's, and pressed by habit it must not start typing into
+            // every server at once.
             Button(connectionStore.isBroadcasting ? "Stop Broadcasting Input" : "Broadcast Input") {
                 connectionStore.toggleBroadcast()
             }
-            .keyboardShortcut("i", modifiers: [.command, .option])
+            .keyboardShortcut("i", modifiers: [.command, .shift])
             .disabled((!connectionStore.canBroadcast && !connectionStore.isBroadcasting) || formIsOpen)
             // ⌘] and ⌘[, as iTerm2 moves between its split panes.
             Button("Next Pane") { connectionStore.focusPane(offset: 1) }
@@ -289,8 +284,8 @@ struct TermsteadApp: App {
         CommandGroup(replacing: .help) {}
         // The stock File ▸ Close took ⌘W, and SwiftUI quietly dropped the
         // shortcut from Close Tab: ⌘W closed the main window, leaving the app
-        // running with no window. Settings and the forms close on ⌘W by
-        // themselves (`FormWindow`, `AppearanceView`).
+        // running with no window. The forms close on ⌘W by themselves
+        // (`FormWindow`), and Settings through Close Tab's own item.
         CommandGroup(replacing: .saveItem) {}
         CommandMenu("Session") {
             // No bare Return shortcut: the terminal needs that key.
@@ -303,7 +298,7 @@ struct TermsteadApp: App {
             .keyboardShortcut("i", modifiers: .command)
             .disabled(sessionStore.selectedID == nil || formIsOpen)
             Divider()
-            Button("Quick Connect…") {
+            Button("Connect to Address…") {
                 // The first-launch screen has the field inline; otherwise the form.
                 if connectionStore.connections.isEmpty {
                     appState.focusQuickConnect()
@@ -319,14 +314,17 @@ struct TermsteadApp: App {
             Button("New Local Terminal") { connectionStore.openLocalTerminal() }
                 .keyboardShortcut("t", modifiers: [.command, .option])
                 .disabled(formIsOpen)
-            Button("Close Tab") {
-                if let id = connectionStore.active?.id {
+            // One item for ⌘W, which closes whatever is in front.
+            Button(appState.isSettingsInFront ? "Close Window" : "Close Tab") {
+                if appState.isSettingsInFront {
+                    NSApp.keyWindow?.performClose(nil)
+                } else if let id = connectionStore.active?.id {
                     appState.requestClose(id, in: connectionStore,
                                           confirm: themeStore.confirmClosingConnection)
                 }
             }
                 .keyboardShortcut("w", modifiers: .command)
-                .disabled(connectionStore.active == nil || formIsOpen)
+                .disabled(!appState.isSettingsInFront && (connectionStore.active == nil || formIsOpen))
             Divider()
             Menu("Snippets") {
                 // ⌃⌥1 to ⌃⌥9 for the first nine: ⌘1… are left free, as tabs'
@@ -344,10 +342,8 @@ struct TermsteadApp: App {
                 if !snippetStore.snippets.isEmpty { Divider() }
                 Button("New Snippet…") { appState.route = .snippet(id: nil) }
                     .disabled(formIsOpen)
-                Button("Show Snippets") {
-                    appState.isSidebarHidden = false
-                    appState.sidebarTab = .snippets
-                }
+                Button("Show Snippets") { appState.showInspector(.snippets, in: connectionStore) }
+                    .disabled(formIsOpen || connectionStore.presentsDesktop)
             }
             if connectionStore.active == nil || activeIsTerminal {
                 Button(connectionStore.active?.isLogging == true ? "Stop Logging" : "Start Logging") {
@@ -427,44 +423,54 @@ struct TermsteadApp: App {
     }
 }
 
-/// Fixed geometry lifted from the mockup.
+/// The window's geometry.
 enum Metrics {
-    /// The standard macOS titlebar. The mockup drew a 50pt bar carrying the
-    /// quick-connect field and two buttons; the field is gone, the gear is a
-    /// titlebar accessory, and what is left belongs in a titlebar of the usual
-    /// height. `TrafficLightCentering` stops nudging the window buttons here.
-    static let toolbarHeight: CGFloat = 28
-    /// Including the 34pt tab rail on its left edge (`SidebarTabRail`).
-    static let sidebarWidth: CGFloat = 282
+    static let sidebarWidth: CGFloat = 250
+    static let sidebarMinimumWidth: CGFloat = 200
+    static let sidebarMaximumWidth: CGFloat = 420
+    static let inspectorWidth: CGFloat = 300
+    /// The file list's toolbar and three columns still fit.
+    static let inspectorMinimumWidth: CGFloat = 270
+    static let inspectorMaximumWidth: CGFloat = 560
     static let minimumPaneWidth: CGFloat = 240
-
-    static func minimumWorkspaceWidth(columns: Int) -> CGFloat {
-        CGFloat(columns) * minimumPaneWidth + CGFloat(columns - 1)
-    }
-
-    static func sidebarWidthRange(windowWidth: CGFloat, workspaceMinimum: CGFloat) -> ClosedRange<Double> {
-        // The narrowest sidebar still fits the file toolbar's seven buttons.
-        let minimum = 230.0
-        return minimum...max(minimum, Double(windowWidth - workspaceMinimum))
-    }
-    static let tabBarHeight: CGFloat = 38
+    /// Two panes side by side, whatever the layout. When it followed the
+    /// layout, each split had the columns laid out anew, and the inspector
+    /// came out of it at its narrowest.
+    static let minimumWorkspaceWidth = 2 * minimumPaneWidth + 1
+    static let tabBarHeight: CGFloat = 36
     /// The longest a tab's title gets before it is shortened in the middle,
     /// where a host name and a port both stay readable.
     static let tabTitleMaxWidth: CGFloat = 180
-    static let statusBarHeight: CGFloat = 26
     static let defaultWindowSize = CGSize(width: 1280, height: 800)
-    // Wide enough for the window controls and the welcome screen.
-    static let minWindowSize = CGSize(width: 960, height: 560)
+    static let minWindowHeight: CGFloat = 440
 }
 
-/// Asks before quitting ends live ssh sessions. AppKit's quit path, since
-/// SwiftUI has no hook of its own that can cancel termination.
+/// Asks before quitting ends live connections, and sees that it does. AppKit's
+/// quit path, since SwiftUI has no hook of its own that can cancel termination.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var connectionStore: ConnectionStore?
     weak var themeStore: ThemeStore?
     weak var appState: AppState?
     var tabMemoryKey: String?
+    private var mainWindowClosing: MainWindowClosing?
+    /// It is the main window's close button that quits, for the question to say.
+    private var isClosingWindow = false
+    private var didEndConnections = false
+
+    /// See `MainWindowClosing`.
+    func quitWhenClosing(_ window: NSWindow) {
+        guard mainWindowClosing?.window !== window else { return }
+        mainWindowClosing = MainWindowClosing(window, buttonPressed: { [weak self] in
+            self?.isClosingWindow = true
+            NSApp.terminate(nil)
+            // Still here: the user chose Cancel.
+            self?.isClosingWindow = false
+        }, closed: { [weak self] in
+            self?.endConnections()
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        })
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -497,30 +503,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 isARepeat: event.isARepeat, keyCode: event.keyCode)
     }
 
-    /// Written on the way out, quit or update alike, so the list is the one the
-    /// user last saw. With the option off nothing is kept, and turning it on
-    /// later does not bring back an old set of tabs. Info.plist must not
-    /// declare sudden or automatic termination: with them the app was ended
-    /// straight after `applicationShouldTerminate`, and this never ran.
+    /// Info.plist must not declare sudden or automatic termination: with them
+    /// the app was ended straight after `applicationShouldTerminate`, and this
+    /// never ran.
     func applicationWillTerminate(_ notification: Notification) {
+        endConnections()
+    }
+
+    /// Ends every connection, in whatever tab, workspace or tunnel, and waits
+    /// until it is gone. The terminals hang up as the app ends, but that alone
+    /// left ssh to finish in its own time, with nobody to see that it did.
+    private func endConnections() {
+        guard !didEndConnections else { return }
+        didEndConnections = true
         FileBrowser.cleanClipboardFiles()
         // Quitting bypasses tab closure, including in windows without tab memory.
         // Leave the tabs in place for the snapshot below.
         for tab in connectionStore?.allTabs ?? [] { tab.stopFileBrowser() }
+        rememberTabs()
+        connectionStore?.endAll()
+        ProcessReaper.shared.waitForEnd()
+    }
+
+    /// Written on the way out, quit or update alike, so the list is the one the
+    /// user last saw. With the option off nothing is kept, and turning it on
+    /// later does not bring back an old set of tabs.
+    private func rememberTabs() {
         guard let tabMemoryKey, let connectionStore, let themeStore else { return }
         if themeStore.reopenTabsAtLaunch {
             var memory = TabMemory(connectionStore)
-            if let appState {
-                let defaults = UserDefaults.standard
-                memory.workspaceAppearance = .init(
-                    sidebarWidth: defaults.object(forKey: "sidebar.width") as? Double ?? Double(Metrics.sidebarWidth),
-                    sidebarHidden: appState.isSidebarHidden,
-                    sidebarSide: themeStore.sidebarSide.rawValue,
-                    sidebarTab: appState.sidebarTab.rawValue,
-                    columns: defaults.object(forKey: "panes.columns") as? Double ?? 0.5,
-                    rows: defaults.object(forKey: "panes.rows") as? Double ?? 0.5,
-                    localDirectory: appState.localFiles.displayedPath)
-            }
+            memory.workspaceAppearance = appState?.windowLayout
             memory.save(to: .standard, key: tabMemoryKey)
         } else {
             UserDefaults.standard.removeObject(forKey: tabMemoryKey)
@@ -528,16 +540,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let connectionStore, let themeStore, themeStore.confirmClosingConnection else {
+        guard !didEndConnections, let connectionStore, let themeStore, themeStore.confirmClosingConnection else {
             return .terminateNow
         }
         let live = connectionStore.liveCount
         guard live > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Quit Termstead?"
+        alert.messageText = isClosingWindow ? "Close the window and quit Termstead?" : "Quit Termstead?"
         alert.informativeText = live == 1
-            ? "A connection is still open. Quitting ends its ssh session."
-            : "\(live) connections are still open. Quitting ends their ssh sessions."
+            ? "A connection is still open. Quitting ends it."
+            : "\(live) connections are still open. Quitting ends them."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel

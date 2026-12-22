@@ -107,7 +107,7 @@ struct TabKeysTests {
         _ = try item("Four Panes")
         let broadcast = try item("Broadcast Input")
         #expect(broadcast.keyEquivalent.lowercased() == "i")
-        #expect(broadcast.keyEquivalentModifierMask.intersection(mask) == [.command, .option])
+        #expect(broadcast.keyEquivalentModifierMask.intersection(mask) == [.command, .shift])
     }
 }
 

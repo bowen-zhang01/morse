@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Testing
 @testable import Termstead
 
@@ -33,5 +35,78 @@ struct CloseConfirmationTests {
         #expect(store.liveCount == 1)
         store.closeAll()
         #expect(store.liveCount == 0)
+    }
+
+    // MARK: - The questions themselves
+
+    private func mainWindow(_ store: ConnectionStore, _ state: AppState) async throws -> WindowReader {
+        try await WindowReader.open(
+            MainView()
+                .environment(ThemeStore()).environment(SessionStore.sample()).environment(store)
+                .environment(SnippetStore(url: nil)).environment(state)
+                .environment(SessionStorage.forThisLaunch()),
+            width: 1100, height: 700)
+    }
+
+    private func question(over window: NSWindow) async throws -> NSWindow {
+        for _ in 0..<80 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(25)) }
+        return try #require(window.attachedSheet)
+    }
+
+    private func answered(over window: NSWindow) async throws {
+        for _ in 0..<80 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(window.attachedSheet == nil)
+    }
+
+    private func pressReturn(in window: NSWindow) throws {
+        window.sendEvent(try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36)))
+    }
+
+    private func button(_ title: String, in window: NSWindow) throws -> NSButton {
+        func buttons(in view: NSView) -> [NSButton] {
+            ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:))
+        }
+        return try #require(window.contentView.map(buttons(in:))?.first { $0.title == title })
+    }
+
+    /// Closing is what was asked for.
+    @Test func returnClosesTheTab() async throws {
+        let (store, tab) = storeWithOneTab()
+        defer { store.closeAll() }
+        let state = AppState()
+        let window = try await mainWindow(store, state).window
+        defer { window.close() }
+        state.requestClose(tab.id, in: store, confirm: true)
+        let question = try await question(over: window)
+        #expect(try !button("Close", in: question).hasDestructiveAction)
+        try pressReturn(in: question)
+        try await answered(over: window)
+        #expect(store.connections.isEmpty)
+    }
+
+    /// Nothing brings a workspace back, so it takes a click. The test's window
+    /// has not got the keyboard, as when the command comes from the menu bar
+    /// with Settings in front.
+    @Test func noKeyDeletesAWorkspace() async throws {
+        let (store, _) = storeWithOneTab()
+        defer { store.closeAll() }
+        let state = AppState()
+        let window = try await mainWindow(store, state).window
+        defer { window.close() }
+        store.saveWorkspace(name: "Web", appearance: state.windowLayout)
+        state.workspaceAction = .delete(try #require(store.workspaceID))
+        let question = try await question(over: window)
+        let delete = try button("Delete", in: question)
+        #expect(delete.hasDestructiveAction)
+        try pressReturn(in: question)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.attachedSheet === question && store.workspaces.count == 1)
+        delete.performClick(nil)
+        try await answered(over: window)
+        #expect(store.workspaces.isEmpty)
+        #expect(store.connections.count == 1, "its tabs stay open")
     }
 }

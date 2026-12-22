@@ -22,7 +22,7 @@ struct WindowFrameTests {
 
     private func configured(_ theme: Theme) -> AnyView {
         AnyView(Color.clear.background(
-            WindowConfigurator(theme: theme, toolbarHeight: 28, minSize: .zero, frameAutosaveName: name)))
+            WindowConfigurator(theme: theme, frameAutosaveName: name)))
     }
 
     private func settle() async throws {
@@ -60,6 +60,6 @@ struct WindowFrameTests {
         let (second, _) = makeWindow(theme: .graphite)
         defer { second.close() }
         try await settle()
-        #expect(second.frame == saved)
+        #expect(second.frame == saved, "it opened at \(second.frame)")
     }
 }

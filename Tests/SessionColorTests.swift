@@ -142,6 +142,29 @@ struct SessionColorTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("color-picker.png")
         try png.write(to: url)
         print("PICKER_PNG \(url.path)")
-        #expect(picked == nil, "nothing is picked until OK")
+        #expect(picked == nil, "nothing is picked until it is confirmed")
+    }
+
+    /// The square and the strip are for the mouse; everything they do can be
+    /// done by name and with the keyboard too.
+    @Test func thePickerCanBeUsedWithoutAMouse() async throws {
+        var picked: RGB?
+        let form = try await WindowReader.open(
+            ColorPickerView(start: RGB(0xE07BD8), onOK: { picked = $0 }, onCancel: {})
+                .environment(\.theme, .system(dark: false, scheme: .graphite)),
+            width: 500, height: 360)
+        defer { form.window.close() }
+        #expect(form.controls.map(\.name) == ["Back to the current color", "Hue", "Saturation", "Brightness",
+                                             "Red", "Green", "Blue", "Hex color", "Cancel", "Use Color"])
+
+        try form.type("3366CC", into: "Hex color")
+        try await form.settle()
+        #expect(try form.control("Red").value == "51")
+        try form.press("Use Color")
+        #expect(picked?.hex == "#3366CC")
+
+        try form.press("Back to the current color")
+        try await form.settle()
+        #expect(try form.control("Hex color").value == "E07BD8")
     }
 }

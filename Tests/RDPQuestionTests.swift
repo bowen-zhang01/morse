@@ -33,7 +33,7 @@ struct RDPCertificateTests {
     @Test func macOSDoesNotTrustASelfSignedCertificate() async throws {
         let certificate = try #require(RDPCertificate(pem: Self.pem))
         let problem = await certificate.systemDistrust(for: "termstead-test")
-        #expect(problem?.isEmpty == false)
+        #expect(problem?.hasSuffix(".") == true && problem?.hasSuffix("..") == false)
     }
 
     @Test func trustedServersAreRemembered() throws {

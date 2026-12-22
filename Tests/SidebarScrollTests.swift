@@ -64,79 +64,65 @@ struct SidebarScrollTests {
         #expect(scroll.contentView.bounds.origin.y != before, "the tree did not scroll")
     }
 
-    /// Over to the SFTP tab and back, the list is where it was scrolled to —
-    /// it used to be built again at the top — and while hidden it takes no
-    /// clicks.
-    @Test func theTreeKeepsItsPlaceAcrossTheSFTPTab() async throws {
+    /// Longer than any screen: the window takes the size the real main window
+    /// was last saved at (`FrameKeeper`), and in a tall one the sample tree
+    /// fitted with nothing left to scroll.
+    private func longTree() throws -> SessionStore {
         let store = SessionStore.sample()
         store.collapsedGroupIDs = []
-        let appState = AppState(defaults: try #require(UserDefaults(suiteName: "termstead-scroll-\(UUID().uuidString)")))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 360),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.animationBehavior = .none
-        window.contentView = NSHostingView(rootView:
-            SidebarView()
-                .frame(width: 248, height: 360)
-                .environment(store)
-                .environment(appState)
-                .environment(ConnectionStore())
-                .environment(SnippetStore(url: nil))
-                .environment(\.theme, .graphite))
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
-
-        let scroll = try #require(findScrollView(in: window.contentView!))
-        let document = try #require(scroll.documentView)
-        let target = NSPoint(x: 0, y: min(160, document.frame.height - scroll.contentView.bounds.height))
-        scroll.contentView.scroll(to: target)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        let scrolled = scroll.contentView.bounds.origin.y
-        #expect(scrolled > 0, "the sample tree should be longer than 360pt")
-
-        appState.sidebarTab = .files
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
-        let row = try #require(findRowLayer(in: window.contentView!))
-        let center = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
-        #expect(!(window.contentView!.hitTest(window.contentView!.convert(center, from: nil)) is RowInteractionView),
-                "a hidden row took a click on the SFTP tab")
-
-        appState.sidebarTab = .sessions
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
-        let after = try #require(findScrollView(in: window.contentView!))
-        #expect(after === scroll, "the list was built again")
-        #expect(after.contentView.bounds.origin.y == scrolled, "back from SFTP at the top, not where it was")
-    }
-
-    /// The same inside the whole main window, with its clipped content row,
-    /// titlebar configuration and status bar.
-    @Test func theWheelScrollsTheSidebarInTheMainWindow() async throws {
-        let store = SessionStore.sample()
-        store.collapsedGroupIDs = []
-        // Longer than any screen: the window takes the size the real main
-        // window was last saved at (`FrameKeeper`), and in a tall one the
-        // sample tree fitted with nothing left to scroll.
         let group = try #require(store.createGroup(name: "More", parentID: nil, colorID: nil))
         for n in 1...40 {
             store.createSession(Session(id: "more-\(n)", user: "u", host: "h\(n)", port: 22, icon: .server),
                                 parentID: group)
         }
-        let themeStore = ThemeStore()
+        return store
+    }
+
+    private func mainWindow(_ store: SessionStore, _ appState: AppState) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1100, height: 600),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.contentView = NSHostingView(rootView:
             MainView()
-                .environment(themeStore)
+                .environment(ThemeStore())
                 .environment(store)
                 .environment(SessionStorage.forThisLaunch())
                 .environment(ConnectionStore())
                 .environment(SnippetStore(url: nil))
-                .environment(AppState(defaults: try #require(UserDefaults(suiteName: "termstead-scroll-\(UUID().uuidString)"))))
+                .environment(appState)
                 .environment(\.theme, .graphite))
         window.orderFront(nil)
+        return window
+    }
+
+    /// Put away and brought back, the sidebar's list is where it was scrolled
+    /// to, not built again at the top.
+    @Test func theTreeKeepsItsPlaceWhileTheSidebarIsAway() async throws {
+        let appState = AppState(defaults: try #require(UserDefaults(suiteName: "termstead-scroll-\(UUID().uuidString)")))
+        let window = mainWindow(try longTree(), appState)
+        defer { window.close() }
+        for _ in 0..<15 { try await Task.sleep(for: .milliseconds(20)) }
+
+        let scroll = try #require(findScrollView(in: window.contentView!))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 160))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        let scrolled = scroll.contentView.bounds.origin.y
+        #expect(scrolled > 0)
+
+        appState.isSidebarHidden = true
+        for _ in 0..<25 { try await Task.sleep(for: .milliseconds(20)) }
+        appState.isSidebarHidden = false
+        for _ in 0..<25 { try await Task.sleep(for: .milliseconds(20)) }
+        let after = try #require(findScrollView(in: window.contentView!))
+        #expect(after === scroll, "the list was built again")
+        #expect(after.contentView.bounds.origin.y == scrolled, "back at the top, not where it was")
+    }
+
+    /// The same inside the whole main window, with its toolbar and columns.
+    @Test func theWheelScrollsTheSidebarInTheMainWindow() async throws {
+        let appState = AppState(defaults: try #require(UserDefaults(suiteName: "termstead-scroll-\(UUID().uuidString)")))
+        let window = mainWindow(try longTree(), appState)
         defer { window.close() }
         for _ in 0..<15 { try await Task.sleep(for: .milliseconds(20)) }
 
@@ -153,8 +139,8 @@ struct SidebarScrollTests {
         for _ in 0..<15 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(scroll.contentView.bounds.origin.y != before, "the sidebar did not scroll in the main window")
         #expect(scroll.hasVerticalScroller, "no scroller to show where the list is")
-        // Pavel wants to see at a glance that the list goes on: the style that
-        // does not fade, shown only while the tree is longer than the sidebar.
+        // That the list goes on is to be seen at a glance: the style that does
+        // not fade, shown only while the tree is longer than the sidebar.
         #expect(scroll.scrollerStyle == .legacy)
         #expect(scroll.autohidesScrollers)
         #expect(scroll.verticalScroller is SlimScroller, "the system scroller came back")

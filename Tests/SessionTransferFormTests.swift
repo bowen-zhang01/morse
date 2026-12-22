@@ -12,7 +12,7 @@ struct SessionTransferFormTests {
             ("import-dark", .importFile(groupID: nil), .graphite),
             ("import-group", .importFile(groupID: "web"), .daylight)
         ] {
-            let window = FormWindow(contentRect: NSRect(x: 100, y: 100, width: 580, height: 620),
+            let window = FormWindow(contentRect: NSRect(x: 100, y: 100, width: 580, height: 560),
                                     styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.animationBehavior = .none
@@ -24,7 +24,7 @@ struct SessionTransferFormTests {
             try await Task.sleep(for: .milliseconds(120))
             hosting.layoutSubtreeIfNeeded()
             #expect(hosting.fittingSize.width == 580)
-            #expect(hosting.fittingSize.height == 620)
+            #expect(hosting.fittingSize.height == 560)
             #expect(!window.isWorking)
             let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)

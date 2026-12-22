@@ -81,8 +81,6 @@ struct TransferNotificationTests {
         let settings = ThemeStore(defaults: defaults)
         #expect(settings.transferNotifications == .errors)
         defaults.set("all", forKey: TransferNotifications.preferenceKey)
-        let allSettings = ThemeStore(defaults: defaults)
-        #expect(allSettings.transferNotifications == .all)
-        #expect(allSettings.snapshot.transferNotifications == .all)
+        #expect(ThemeStore(defaults: defaults).transferNotifications == .all)
     }
 }

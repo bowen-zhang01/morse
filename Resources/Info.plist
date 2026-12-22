@@ -23,17 +23,11 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Pavel Khorenyan. GNU GPL v3 or later. Includes SwiftTerm and Sparkle (MIT) and the typefaces JetBrains Mono and IBM Plex Sans (SIL Open Font License 1.1). See Licenses/ inside this bundle.</string>
+	<string>© 2026 Pavel Khorenyan. GNU GPL v3 or later. Includes SwiftTerm and Sparkle (MIT) and the typeface JetBrains Mono (SIL Open Font License 1.1). See Licenses/ inside this bundle.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>ATSApplicationFontsPath</key>
 	<string>Fonts</string>
-	<key>SUFeedURL</key>
-	<string>https://github.com/pkhorenyan/termstead/releases/latest/download/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>WsO0DkCLDrgfRanRXazRHCq56arZxa5YM6RH49WeJmA=</string>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

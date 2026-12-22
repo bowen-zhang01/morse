@@ -59,7 +59,7 @@ struct FileSearchRoutingTests {
         state.focusedFileBrowser = state.localFiles
         #expect(state.searchBrowser(in: store) == nil)
         state.focusedFileBrowser = connection.fileBrowser
-        state.isSidebarHidden = true
+        state.setInspector(shown: false, in: store)
         #expect(state.searchBrowser(in: store) == nil)
         #expect(state.openContextFind(in: store))
         #expect(state.isFindOpen)
@@ -70,7 +70,7 @@ struct FileSearchRoutingTests {
         store.add(tab(.ssh))
         defer { store.closeAll() }
         let state = state()
-        state.isAppearanceOpen = true
+        state.isSettingsInFront = true
         #expect(!state.openContextFind(in: store))
         #expect(!state.isFindOpen)
     }

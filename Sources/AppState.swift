@@ -62,6 +62,15 @@ final class AppState {
     }
 
     var workspaceAction: WorkspaceAction?
+    /// The window with the tabs in it, for what has to bring it forward.
+    @ObservationIgnored weak var mainWindow: NSWindow? {
+        didSet { if let mainWindow { onMainWindow?(mainWindow) } }
+    }
+    /// Told which window that is, now or once it is there. Set by the app for
+    /// its own window, and not for one a test puts a `MainView` in.
+    @ObservationIgnored var onMainWindow: ((NSWindow) -> Void)? {
+        didSet { if let mainWindow { onMainWindow?(mainWindow) } }
+    }
     /// A tab waiting for "Close the connection?" to be answered.
     var pendingClose: UUID?
     /// Several tabs to close at once ("Close Other Tabs"), waiting on the
@@ -92,10 +101,13 @@ final class AppState {
         var grab: CGSize
         var size: CGSize
     }
-    /// The Appearance window is up, and app-modal.
-    var isAppearanceOpen = false
-    /// Something modal is up; menu commands that would reach past it are off.
-    var isModalOpen: Bool { route != nil || isAppearanceOpen }
+    /// The Settings window has the keyboard. It is an ordinary window, not a
+    /// modal one, but the menus' commands act on the main window's tabs: ⌘W in
+    /// Settings must close Settings, not a server's tab behind it.
+    var isSettingsInFront = false
+    /// Menu commands that act on the main window are off while it is not the
+    /// one being used: a form is up, or Settings is in front.
+    var isModalOpen: Bool { route != nil || isSettingsInFront }
     var quickConnect: String = ""
     /// Set when ⌘K should move focus into the quick-connect field.
     var quickConnectFocusToken: Int = 0
@@ -130,34 +142,56 @@ final class AppState {
 
     func focusQuickConnect() { quickConnectFocusToken &+= 1 }
 
-    /// What the sidebar shows: the session tree, or the active tab's files.
-    enum SidebarTab: String, CaseIterable, Identifiable {
-        case sessions, files, snippets
+    /// What the inspector says about the machine in front. The sidebar chooses
+    /// a machine and nothing else, so the session list is always in sight.
+    enum InspectorTab: String, CaseIterable, Identifiable {
+        case status, files, snippets
         var id: String { rawValue }
-        /// MobaXterm's names, since the rail copies MobaXterm's.
         var label: String {
             switch self {
-            case .sessions: "Sessions"
-            case .files: "SFTP"
+            case .status: "Status"
+            case .files: "Files"
             case .snippets: "Snippets"
-            }
-        }
-        var symbol: String {
-            switch self {
-            case .sessions: "server.rack"
-            case .files: "folder"
-            case .snippets: "text.badge.plus"
             }
         }
     }
 
-    var sidebarTab: SidebarTab = .sessions
+    var inspectorTab: InspectorTab = .status
     var focusedFileBrowser: FileBrowser?
     let localFiles = FileBrowser(localFiles: LocalFiles())
 
-    /// The sidebar can be put away (View ▸ Hide Sidebar, ⌘B, or the button
-    /// beside the window's name), leaving the whole window to the terminals.
-    /// Remembered across launches.
+    /// The inspector beside an open tab: out unless put away (⌥⌘I or its
+    /// toolbar button), and remembered across launches.
+    var isInspectorShown = true {
+        didSet { defaults.set(isInspectorShown, forKey: Self.inspectorShownKey) }
+    }
+    /// With no tab open there is no machine to inspect, so the inspector stays
+    /// away unless asked for: to edit snippets, or to look through this Mac's
+    /// files. Not remembered, and apart from the choice above, which the
+    /// welcome screen must not change.
+    var isInspectorShownWithoutTabs = false
+
+    static let inspectorShownKey = "inspector.shown"
+
+    func showsInspector(in store: ConnectionStore) -> Bool {
+        if store.presentsDesktop { return false }
+        return store.showsWelcome ? isInspectorShownWithoutTabs : isInspectorShown
+    }
+
+    func setInspector(shown: Bool, in store: ConnectionStore) {
+        // Full screen puts the inspector away by itself; that is not a choice.
+        guard !store.presentsDesktop else { return }
+        if store.showsWelcome { isInspectorShownWithoutTabs = shown } else { isInspectorShown = shown }
+    }
+
+    func showInspector(_ tab: InspectorTab, in store: ConnectionStore) {
+        inspectorTab = tab
+        setInspector(shown: true, in: store)
+    }
+
+    /// The sidebar can be put away (View ▸ Hide Sidebar, ⌘B, or its button in
+    /// the toolbar), leaving the whole window to the terminals. Remembered
+    /// across launches.
     var isSidebarHidden = false {
         didSet { defaults.set(isSidebarHidden, forKey: AppState.sidebarHiddenKey) }
     }
@@ -172,11 +206,69 @@ final class AppState {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         isSidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
+        isInspectorShown = ThemeStore.bool(defaults, Self.inspectorShownKey, default: true)
+        sidebarWidth = Self.number(defaults, Self.sidebarWidthKey, Double(Metrics.sidebarWidth))
+        inspectorWidth = Self.number(defaults, Self.inspectorWidthKey, Double(Metrics.inspectorWidth))
+    }
+
+    /// `double(forKey:)`, which also reads a number given as a launch argument,
+    /// with a fallback for a key never set.
+    private static func number(_ defaults: UserDefaults, _ key: String, _ fallback: Double) -> Double {
+        defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
+    }
+
+    // MARK: - The window's arrangement, as a workspace keeps it
+
+    static let sidebarWidthKey = "sidebar.width"
+    static let inspectorWidthKey = "inspector.width"
+    static let paneColumnsKey = "panes.columns"
+    static let paneRowsKey = "panes.rows"
+
+    /// How wide the columns were last dragged, remembered across launches. Not
+    /// observed: they start the columns off and need not follow them.
+    @ObservationIgnored var sidebarWidth: Double {
+        didSet { defaults.set(sidebarWidth, forKey: Self.sidebarWidthKey) }
+    }
+    @ObservationIgnored var inspectorWidth: Double {
+        didSet { defaults.set(inspectorWidth, forKey: Self.inspectorWidthKey) }
+    }
+    /// Set to move a column's edge; `ColumnWidthLink` does it and clears it.
+    var requestedSidebarWidth: Double?
+    var requestedInspectorWidth: Double?
+
+    var windowLayout: ConnectionStore.WorkspaceLayout {
+        .init(sidebarWidth: sidebarWidth,
+              sidebarHidden: isSidebarHidden, sidebarSide: "left", sidebarTab: inspectorTab.rawValue,
+              columns: Self.number(defaults, Self.paneColumnsKey, 0.5),
+              rows: Self.number(defaults, Self.paneRowsKey, 0.5),
+              localDirectory: localFiles.displayedPath,
+              inspectorShown: isInspectorShown, inspectorWidth: inspectorWidth)
+    }
+
+    /// A layout saved by an earlier version knows only its sidebar: "files" or
+    /// "snippets" there is that page of the inspector, out if the sidebar was.
+    func apply(_ layout: ConnectionStore.WorkspaceLayout) {
+        sidebarWidth = layout.sidebarWidth
+        requestedSidebarWidth = sidebarWidth
+        if let width = layout.inspectorWidth {
+            inspectorWidth = width
+            requestedInspectorWidth = width
+        }
+        isSidebarHidden = layout.sidebarHidden
+        inspectorTab = InspectorTab(rawValue: layout.sidebarTab) ?? .status
+        if let shown = layout.inspectorShown {
+            isInspectorShown = shown
+        } else if inspectorTab != .status {
+            isInspectorShown = !layout.sidebarHidden
+        }
+        defaults.set(layout.columns, forKey: Self.paneColumnsKey)
+        defaults.set(layout.rows, forKey: Self.paneRowsKey)
+        localFiles.restoreLocalDirectory(layout.localDirectory)
     }
 
     func searchBrowser(in store: ConnectionStore) -> FileBrowser? {
         guard let tab = store.active else { return nil }
-        if !isSidebarHidden, sidebarTab == .files, let browser = focusedFileBrowser,
+        if showsInspector(in: store), inspectorTab == .files, let browser = focusedFileBrowser,
            browser.connectionID == tab.id || (browser === localFiles && tab.kind.isFileBrowser) {
             return browser
         }
@@ -201,24 +293,25 @@ final class AppState {
     }
 
     func showLocalFiles() {
-        sidebarTab = .files
-        if isSidebarHidden { isSidebarHidden = false }
+        inspectorTab = .files
+        if !isInspectorShown { isInspectorShown = true }
     }
 
     /// A standalone SFTP session opens the Mac's files beside the remote tab.
-    /// Other sessions switch from Sessions only if their first folder loads.
+    /// Other sessions turn the inspector from Status to their files, once the
+    /// first folder has loaded — a server without SFTP leaves it where it was.
     func showFiles(afterLoginOf connection: Connection, in store: ConnectionStore,
                    opensFilesAfterLogin: Bool = true) async {
-        guard store.active === connection, !connection.preservesSidebarOnLogin else { return }
+        guard store.active === connection, !connection.preservesInspectorOnLogin else { return }
         if connection.kind.isFileBrowser {
             guard connection.isLoggedIn else { return }
             showLocalFiles()
             return
         }
-        guard opensFilesAfterLogin, sidebarTab == .sessions else { return }
+        guard opensFilesAfterLogin, inspectorTab == .status else { return }
         guard await connection.fileBrowser.loadAfterLogin(),
-              sidebarTab == .sessions, store.active === connection else { return }
-        sidebarTab = .files
+              inspectorTab == .status, store.active === connection else { return }
+        inspectorTab = .files
     }
 
     // MARK: - Import from ~/.ssh/config

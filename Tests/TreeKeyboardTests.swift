@@ -260,4 +260,21 @@ struct TreeKeyboardWindowTests {
                 "\(item.id) at \(frame) is outside \(scroll.contentView.bounds)")
         #expect(scroll.contentView.bounds.minY > 0, "the list never moved")
     }
+
+    /// The name of a pinned row, not only the space beside it. The layer that
+    /// takes clicks once lay under the text, which kept them.
+    @Test func aPinnedRowTakesAClickOnItsName() async throws {
+        let (window, store) = try await sidebar()
+        defer { window.close() }
+        let rows = views(RowInteractionView.self, in: window.contentView!).filter { $0.item == nil && $0.keyboard != nil }
+        #expect(rows.count == 2)
+        let row = try #require(rows.last)
+        let name = row.convert(NSPoint(x: 70, y: row.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: name, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        #expect(store.selection == .session("db-primary", inPinned: true))
+    }
 }

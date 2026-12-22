@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// Vertical metrics for the tree. The rows are deliberately tight: the list is
-/// the primary way of getting around, so more of it on screen beats breathing
-/// room between entries.
+/// Metrics for the tree. Two lines to a machine: names alone do not tell
+/// `web-01` in one group from `web-01` in another, and an address alone is
+/// nobody's name for a server.
 enum SidebarMetrics {
-    static let sessionRowHeight: CGFloat = 35
-    static let groupRowHeight: CGFloat = 24
-    static let headerHeight: CGFloat = 20
-    static let pinnedRowHeight: CGFloat = 26
-    /// Icons sit as bare glyphs; a tile behind them would set the row height.
-    static let glyphBox: CGFloat = 18
+    static let sessionRowHeight: CGFloat = 38
+    static let groupRowHeight: CGFloat = 26
+    static let headerHeight: CGFloat = 22
+    static let pinnedRowHeight: CGFloat = 28
+    /// The machine tile's size, and the box a group's folder sits in.
+    static let glyphBox: CGFloat = 20
     /// The chevron hangs in the indentation to the left of the icon column, the
     /// way Finder does it, so that a group's icon is not pushed right of a
     /// session's at the same depth — and nothing is pushed right at all.
@@ -18,24 +18,25 @@ enum SidebarMetrics {
     /// How far left of the icon the chevron starts.
     static let chevronInset: CGFloat = 12 + 2
     /// Gap between an icon and the text beside it.
-    static let iconToText: CGFloat = 6
-    static let nameLineHeight: CGFloat = 15
-    static let addressLineHeight: CGFloat = 13
-    /// Breathing room between the name and the address beneath it.
-    static let nameToAddressGap: CGFloat = 3
+    static let iconToText: CGFloat = 8
+    static let selectionRadius: CGFloat = 7
 
     /// Where the chevron sits for a row whose icon column is at `indent`. The
     /// mouse layer hands this strip back to SwiftUI so the chevron button under
     /// it still gets the click.
     static func chevronRange(at indent: CGFloat) -> ClosedRange<CGFloat> {
-        (indent - chevronInset)...(indent - chevronGap)
+        (indent - chevronInset)...indent
     }
 }
 
 /// The chevron in front of a folder. A button of its own, so a click on it opens
 /// the group while a click anywhere else on the row selects it — the way Finder
 /// behaves. It has no competing gesture, so it fires without waiting.
+///
+/// It answers on all of the strip the mouse layer leaves it, down to the row's
+/// height, and not on its 9 pt glyph alone.
 private struct DisclosureChevron: View {
+    var name: String
     var isCollapsed: Bool
     var color: RGB
     var action: () -> Void
@@ -46,16 +47,17 @@ private struct DisclosureChevron: View {
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(color.color)
                 .rotationEffect(.degrees(isCollapsed ? -90 : 0))
-                .frame(width: SidebarMetrics.chevronBox, height: SidebarMetrics.chevronBox)
+                .frame(width: SidebarMetrics.chevronBox)
+                .padding(.trailing, SidebarMetrics.chevronGap)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isCollapsed ? "Expand" : "Collapse")
+        .accessibilityLabel("\(isCollapsed ? "Expand" : "Collapse") \(name)")
     }
 }
 
-/// A top-level folder: just a muted caption. Creating a subgroup lives in the
-/// context menu and in the sidebar footer.
+/// A top-level folder: a section's caption, as macOS sets one in a sidebar.
 struct TopGroupHeaderView: View {
     @Environment(\.theme) private var theme
     var row: TopGroupRow
@@ -69,6 +71,9 @@ struct TopGroupHeaderView: View {
     var onImport: () -> Void = {}
 
     private var isSelected: Bool { actions.isSelected }
+    private var hasKeyboard: Bool { isSelected && !actions.isRenaming && actions.keyboard.hasKeyboard }
+    /// The row's own colors; `theme` is what a drag of it is drawn in.
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: hasKeyboard) : theme }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -76,27 +81,21 @@ struct TopGroupHeaderView: View {
             // column the rows below it use for their icons.
             Color.clear
                 .frame(width: SessionStore.indentBase - SidebarMetrics.chevronInset)
-            DisclosureChevron(isCollapsed: isCollapsed, color: theme.textMuted,
+            DisclosureChevron(name: row.name, isCollapsed: isCollapsed, color: colors.textSecondary,
                               action: onToggleCollapse)
-            Color.clear.frame(width: SidebarMetrics.chevronGap)
 
             actions.name(
-                Text(row.name.uppercased())
-                    .font(SBFont.ui(11, .semibold))
-                    .kerning(0.88),
-                font: SBFont.ui(12, .semibold))
+                Text(row.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1),
+                font: .subheadline.weight(.semibold))
             Spacer(minLength: 0)
         }
-        .foregroundStyle(theme.textMuted.color)
+        .foregroundStyle(colors.textSecondary.color)
         .frame(height: SidebarMetrics.headerHeight)
         .padding(.trailing, 4)
-        .padding(.bottom, 2)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.selected.color)
-            }
-        }
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: hasKeyboard,
+                               radius: SidebarMetrics.selectionRadius))
         .overlay {
             // Out of the way while the name is edited, so the field gets the clicks.
             if !actions.isRenaming {
@@ -124,7 +123,7 @@ struct TopGroupHeaderView: View {
             }
         }
         .contextMenu {
-            Button("New Connection…", action: onAddSession)
+            Button("New Session…", action: onAddSession)
             Button("New Subgroup…", action: onAddSubgroup)
             Button("Export Sessions…", action: onExport)
             Button("Import Sessions…", action: onImport)
@@ -150,6 +149,9 @@ struct GroupRowView: View {
     var onImport: () -> Void = {}
 
     private var isSelected: Bool { actions.isSelected }
+    private var hasKeyboard: Bool { isSelected && !actions.isRenaming && actions.keyboard.hasKeyboard }
+    /// The row's own colors; `theme` is what a drag of it is drawn in.
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: hasKeyboard) : theme }
 
     private var tint: RGB? { row.effectiveColor(on: theme) }
 
@@ -157,35 +159,31 @@ struct GroupRowView: View {
         HStack(spacing: 0) {
             Color.clear
                 .frame(width: row.indent - SidebarMetrics.chevronInset)
-            DisclosureChevron(isCollapsed: row.isCollapsed, color: theme.textMuted,
+            DisclosureChevron(name: row.name, isCollapsed: row.isCollapsed, color: colors.textSecondary,
                               action: onToggleCollapse)
-            Color.clear.frame(width: SidebarMetrics.chevronGap)
 
+            // The group's color, once, on its folder; its machines carry it on
+            // their tiles. Names stay in the label color, which reads.
             Image(systemName: row.effectiveColor == nil ? "folder" : "folder.fill")
-                .font(.system(size: 11))
-                .foregroundStyle((tint ?? theme.textMuted).color)
+                .font(.system(size: 13))
+                .foregroundStyle((hasKeyboard ? colors.text : tint ?? colors.textSecondary).color)
                 .frame(width: SidebarMetrics.glyphBox)
 
             actions.name(
                 Text(row.name)
-                    .font(SBFont.ui(12.5, .semibold))
-                    .foregroundStyle((tint ?? theme.text).color)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(colors.text.color)
                     .lineLimit(1)
                     .truncationMode(.tail),
-                font: SBFont.ui(12.5, .semibold))
+                font: .body.weight(.medium))
                 .padding(.leading, SidebarMetrics.iconToText)
 
             Spacer(minLength: 0)
         }
         .frame(height: SidebarMetrics.groupRowHeight)
         .padding(.trailing, 4)
-        .padding(.vertical, 1)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.selected.color)
-            }
-        }
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: hasKeyboard,
+                               radius: SidebarMetrics.selectionRadius))
         .overlay {
             // Out of the way while the name is edited, so the field gets the clicks.
             if !actions.isRenaming {
@@ -212,10 +210,8 @@ struct GroupRowView: View {
                 )
             }
         }
-        .accessibilityLabel(row.name)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
-            Button("New Connection…", action: onAddSession)
+            Button("New Session…", action: onAddSession)
             Button("New Subgroup…", action: onAddSubgroup)
             Button("Export Sessions…", action: onExport)
             Button("Import Sessions…", action: onImport)
@@ -228,13 +224,13 @@ struct GroupRowView: View {
     }
 }
 
-/// A session: icon, name in the group's color, and the address underneath.
+/// A machine: its tile, its name, and its address underneath.
 struct SessionRowView: View {
     @Environment(\.theme) private var theme
     var row: SessionRowData
     var isPinned: Bool
-    /// An ssh process is running for this session in some tab.
-    var isLive: Bool
+    /// Of the tab the machine is open in, if it is.
+    var status: MachineTile.Status
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
     var onTogglePin: () -> Void
@@ -249,65 +245,48 @@ struct SessionRowView: View {
     var actions: TreeRowActions
 
     private var isSelected: Bool { actions.isSelected }
+    private var hasKeyboard: Bool { isSelected && !actions.isRenaming && actions.keyboard.hasKeyboard }
+    /// The row's own colors; `theme` is what a drag of it is drawn in.
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: hasKeyboard) : theme }
 
     private var tint: RGB? { row.color(on: theme) }
 
     var body: some View {
         HStack(spacing: SidebarMetrics.iconToText) {
-            Image(systemName: row.session.icon.symbolName)
-                .font(.system(size: 13))
-                .foregroundStyle((tint ?? theme.textSecondary).color)
-                .frame(width: SidebarMetrics.glyphBox, height: SidebarMetrics.glyphBox)
+            MachineTile(symbol: row.session.icon.symbolName, color: tint, status: status,
+                        size: SidebarMetrics.glyphBox)
                 .padding(.leading, row.indent)
-                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: SidebarMetrics.nameToAddressGap) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     actions.name(
                         Text(row.id)
-                            .font(SBFont.ui(12.5, .medium))
-                            .foregroundStyle((tint ?? theme.text).color)
+                            .font(.body)
+                            .foregroundStyle(colors.text.color)
                             .lineLimit(1)
-                            .truncationMode(.tail),
-                        font: SBFont.ui(12.5, .medium))
-                    if isLive {
-                        StatusDot(color: theme.accent.color, size: 6)
-                            .accessibilityLabel("Connected")
-                    }
-                    if let forwarding { TunnelMark(summary: forwarding) }
+                            .truncationMode(.middle),
+                        font: .body)
                     Spacer(minLength: 0)
+                    if let forwarding { TunnelMark(summary: forwarding) }
                     // Marks a tree row that is also in the Pinned strip. The
                     // strip's own rows need no mark — their heading says it.
                     // A marker, not a button: pinning is in the context menu.
                     if isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(theme.textSecondary.color)
+                            .font(.caption2)
+                            .foregroundStyle(colors.textSecondary.color)
                             .accessibilityLabel("Pinned")
                     }
                 }
-                .frame(height: SidebarMetrics.nameLineHeight)
 
-                Text(row.session.subtitle)
-                    .font(SBFont.mono(11))
-                    .foregroundStyle(theme.textMuted.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(height: SidebarMetrics.addressLineHeight, alignment: .leading)
+                AddressLine(session: row.session)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, 4)
-            .padding(.vertical, 2)
-
+            .padding(.trailing, 8)
         }
-        .padding(.trailing, 4)
         .frame(height: SidebarMetrics.sessionRowHeight)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.selected.color)
-            }
-        }
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: hasKeyboard,
+                               radius: SidebarMetrics.selectionRadius))
         .overlay {
             // Out of the way while the name is edited, so the field gets the clicks.
             if !actions.isRenaming {
@@ -328,7 +307,9 @@ struct SessionRowView: View {
                     keyboard: actions.keyboard,
                     // A row already in the selection keeps it, so the menu
                     // acts on all of it; any other row becomes the selection.
-                    onContextClick: actions.isSelected ? nil : { actions.onSelect([]) }
+                    onContextClick: actions.isSelected ? nil : { actions.onSelect([]) },
+                    // The route is the part a narrow sidebar cuts short.
+                    toolTip: row.session.jumps.isEmpty ? nil : row.session.subtitle
                 )
             }
         }
@@ -353,12 +334,12 @@ struct SessionRowView: View {
     }
 }
 
-/// Compact row in the Pinned strip: glyph, name, and the owning group.
+/// Compact row in the Pinned strip: tile, name, and the owning group.
 struct PinnedRowView: View {
     @Environment(\.theme) private var theme
     var row: SessionRowData
     var isSelected: Bool
-    var isLive: Bool
+    var status: MachineTile.Status
     var onSelect: () -> Void
     var onConnect: () -> Void
     var onConnectInNewTab: () -> Void
@@ -372,42 +353,36 @@ struct PinnedRowView: View {
     var keyboard: TreeKeyboardFocus?
 
     private var tint: RGB? { row.color(on: theme) }
+    private var hasKeyboard: Bool { isSelected && keyboard?.hasKeyboard == true }
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: hasKeyboard) : theme }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: row.session.icon.symbolName)
-                .font(.system(size: 12))
-                .foregroundStyle((tint ?? theme.textSecondary).color)
-                .frame(width: SidebarMetrics.glyphBox, height: SidebarMetrics.glyphBox)
+        HStack(spacing: SidebarMetrics.iconToText) {
+            MachineTile(symbol: row.session.icon.symbolName, color: tint, status: status,
+                        size: SidebarMetrics.glyphBox)
 
             Text(row.id)
-                .font(SBFont.ui(12.5, .medium))
-                .foregroundStyle((tint ?? theme.text).color)
+                .font(.body)
+                .foregroundStyle(colors.text.color)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
+                .layoutPriority(1)
 
             Spacer(minLength: 0)
 
             Text(row.groupName)
-                .font(SBFont.ui(10.5))
-                .foregroundStyle(theme.textMuted.color)
+                .font(.subheadline)
+                .foregroundStyle(colors.textSecondary.color)
                 .lineLimit(1)
 
             if let forwarding { TunnelMark(summary: forwarding) }
-            if isLive {
-                StatusDot(color: theme.accent.color, size: 6)
-                    .accessibilityLabel("Connected")
-            }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, SessionStore.indentBase)
+        .padding(.trailing, 8)
         .frame(height: SidebarMetrics.pinnedRowHeight)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.selected.color)
-            }
-        }
-        .background {
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: hasKeyboard,
+                               radius: SidebarMetrics.selectionRadius))
+        .overlay {
             // The strip mirrors rows that live further down the tree, so it is
             // neither a drag source nor a drop target — only clicks.
             RowInteraction(
@@ -422,7 +397,8 @@ struct PinnedRowView: View {
                 canDrop: { _, _ in false },
                 performDrop: { _, _ in false },
                 keyboard: keyboard,
-                onContextClick: isSelected ? nil : onSelect
+                onContextClick: isSelected ? nil : onSelect,
+                toolTip: row.session.subtitle
             )
         }
         .contextMenu {
@@ -446,22 +422,21 @@ struct PinnedRowView: View {
 }
 
 /// Port forwarding is on for a session: the tunnels' glyph beside its name,
-/// as the dot beside it says a terminal is connected. Green while any tunnel
-/// runs, red when one failed, grey with all of them stopped.
+/// another one when a tunnel failed, gray with all of them stopped.
 struct TunnelMark: View {
     @Environment(\.theme) private var theme
     var summary: ForwardingSummary
 
     var body: some View {
-        Image(systemName: "arrow.left.arrow.right")
-            .font(.system(size: 8.5, weight: .bold))
+        Image(systemName: summary.failed ? "exclamationmark.arrow.triangle.2.circlepath" : "arrow.left.arrow.right")
+            .font(.caption.weight(.semibold))
             .foregroundStyle(color.color)
             .help(summary.description)
             .accessibilityLabel(summary.description)
     }
 
     private var color: RGB {
-        if summary.failed { return theme.ansiRed }
-        return summary.running > 0 ? theme.accent : theme.textMuted
+        if summary.failed { return theme.danger }
+        return summary.running > 0 ? theme.success : theme.textSecondary
     }
 }

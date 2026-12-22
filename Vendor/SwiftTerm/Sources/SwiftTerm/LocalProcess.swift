@@ -406,7 +406,9 @@ public class LocalProcess {
             self.shellPid = shellPid
             // Capture FD value for cleanup handler to close it safely after DispatchIO is done
             let fdToClose = childfd
-            io = DispatchIO(type: .stream, fileDescriptor: childfd, queue: dispatchQueue, cleanupHandler: { _ in
+            // TERMSTEAD PATCH (see PATCHES.md): not on `dispatchQueue`, the
+            // main one, which may be waiting for the process to go.
+            io = DispatchIO(type: .stream, fileDescriptor: childfd, queue: .global(qos: .userInitiated), cleanupHandler: { _ in
                 // Close file descriptor after DispatchIO has finished with it
                 // This prevents EV_VANISHED crash by ensuring proper cleanup order
                 close(fdToClose)

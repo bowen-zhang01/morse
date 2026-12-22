@@ -8,7 +8,6 @@ struct GroupSheet: View {
         case edit(groupID: String)
     }
 
-    @Environment(\.theme) private var theme
     @Environment(\.closeForm) private var close
     @Environment(SessionStore.self) private var sessionStore
 
@@ -29,22 +28,6 @@ struct GroupSheet: View {
         return nil
     }
 
-    /// "Top level" plus every group except the one being edited and its own
-    /// descendants, which would be an impossible parent.
-    private var parentOptions: [ParentGroupList.ParentOption] {
-        let forbidden = editingGroupID.map { sessionStore.subtreeGroupIDs(of: $0) } ?? []
-        let top = ParentGroupList.ParentOption(id: nil, label: "Top level", depth: 0, colorID: nil)
-        return [top] + sessionStore.groupOptions().map { option in
-            ParentGroupList.ParentOption(
-                id: option.id,
-                label: option.name,
-                depth: option.depth,
-                colorID: option.colorID,
-                isDisabled: forbidden.contains(option.id)
-            )
-        }
-    }
-
     /// Top-level groups are plain folders, so the palette only applies below.
     private var isTopLevel: Bool { parentID == nil }
 
@@ -54,14 +37,17 @@ struct GroupSheet: View {
         return GroupColor.rgb(for: sessionStore.effectiveColorID(ofGroup: parentID))
     }
 
-    private var inheritNote: String {
-        let parentName = parentOptions.first(where: { $0.id == parentID })?.label ?? "the parent"
+    private var colorNote: String {
+        guard let parentID else {
+            return "Top-level groups are plain folders. Put a group inside one to color it."
+        }
+        let parentName = sessionStore.groupPath(parentID).last ?? "the parent"
         switch colorID {
         case nil where inheritedColor != nil:
-            return "Inherits \(parentName)'s color, and passes it on."
+            return "Takes \(parentName)’s color, and passes it on."
         case nil, "none":
             return inheritedColor == nil
-                ? "No color."
+                ? "Sessions inside keep colors of their own."
                 : "No color, even inside \(parentName). Groups and sessions inside have none either, unless they set their own."
         default:
             return "Sessions inside use this color. So do groups inside, unless they set their own."
@@ -69,65 +55,28 @@ struct GroupSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(
-                title: isEditing ? "Group settings" : "New group",
-                subtitle: "Top-level groups are plain folders. Groups inside them can have a color.",
-                horizontalPadding: 24
-            )
-
-            VStack(alignment: .leading, spacing: 16) {
-                FormField(label: "Name") {
-                    SBTextField(text: $name, placeholder: "Group name",
-                                font: SBFont.ui(14))
+        FormScaffold(width: 520) {
+            Section {
+                FormRow(label: "Name") {
+                    SBTextField(text: $name, placeholder: "Group name", label: "Name")
                 }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    FormLabel("Inside")
-                    // Capped and scrollable: the tree can hold far more groups
-                    // than the sheet has room for, and the footer must stay put.
-                    ScrollView {
-                        ParentGroupList(options: parentOptions, selection: $parentID)
-                            .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
-                    }
-                    .frame(maxHeight: 220)
+                // Not inside itself, nor inside a group of its own.
+                GroupPicker(title: "Inside", selection: $parentID, offersTopLevel: true,
+                            leavingOut: editingGroupID.map { sessionStore.subtreeGroupIDs(of: $0) } ?? [])
+                if !isTopLevel {
+                    FormRow(label: "Color") { ColorSwatchRow(selection: $colorID, inherited: inheritedColor) }
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    FormLabel("Color")
-                    if isTopLevel {
-                        InsetNote(text: "Top-level groups have no color. Put a group inside one to color it.")
-                    } else {
-                        ColorSwatchRow(selection: $colorID, surface: theme.chrome,
-                                       inherited: inheritedColor)
-                        Text(inheritNote)
-                            .font(SBFont.ui(12))
-                            .foregroundStyle(theme.textMuted.color)
-                    }
-                }
-
-                Spacer(minLength: 0)
+            } footer: {
+                FormNote(colorNote)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
-
-            HStack(spacing: 10) {
-                Spacer(minLength: 0)
-                Button("Cancel") { close() }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                      horizontalPadding: 16, fontSize: 13.5))
-                Button(isEditing ? "Save" : "Create group") { save() }
-                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
-                                                    horizontalPadding: 18, fontSize: 13.5))
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 14)
-            .padding(.bottom, 20)
-            .overlay(alignment: .top) { Divider1(theme.border) }
+        } actions: {
+            Spacer(minLength: 0)
+            Button("Cancel") { close() }
+                .keyboardShortcut(.cancelAction)
+            Button(isEditing ? "Save" : "Create Group", action: save)
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .frame(width: 460, height: 600)
-        .background(theme.chrome.color)
         .onAppear(perform: load)
     }
 

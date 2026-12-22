@@ -63,23 +63,18 @@ struct FormModalityTests {
             defer { host.dismiss() }
             host.present(route: .snippet(id: id), theme: .graphite, themeStore: ThemeStore(),
                          sessionStore: .sample(), connectionStore: ConnectionStore(), snippetStore: store)
-            try await settle { NSApp.modalWindow != nil }
+            // By name: the form before it is modal until its loop has returned.
+            let title = id == nil ? "New Snippet" : "Edit Snippet"
+            try await settle { NSApp.modalWindow?.title == title }
             let window = try #require(NSApp.modalWindow)
-            let content = try #require(window.contentView)
-            content.layoutSubtreeIfNeeded()
-            let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: image)
-            // Sample the right padding inside Save, away from its text.
-            // The 36pt button should have 16pt of clear space above and below.
-            let scale = CGFloat(image.pixelsHigh) / content.bounds.height
-            func pixel(_ fromBottom: CGFloat) throws -> NSColor {
-                try #require(image.colorAt(x: image.pixelsWide - Int(36 * scale),
-                                           y: image.pixelsHigh - Int(fromBottom * scale)))
+            let form = WindowReader(window: window)
+            try await form.settle()
+            let content = try #require(window.contentView).bounds.size
+            for name in ["Cancel", "Save"] {
+                let button = try form.control(name).frame
+                #expect(content.height - button.maxY >= 12 && content.width - button.maxX >= 16,
+                        "\(name) at \(button) in \(content)")
             }
-            let background = try pixel(60)
-            #expect(try pixel(8) == background)
-            #expect(try pixel(22) != background)
-            #expect(try pixel(46) != background)
         }
     }
 
@@ -122,7 +117,7 @@ struct FormModalityTests {
                      sessionStore: .sample(), connectionStore: ConnectionStore())
 
         try await settle { NSApp.modalWindow != nil }
-        #expect(NSApp.modalWindow?.title == "New group")
+        #expect(NSApp.modalWindow?.title == "New Group")
         #expect(parent.childWindows?.contains { $0 === NSApp.modalWindow } == true)
         #expect(!parent.isMovable, "the window under a form must not be draggable")
 
@@ -208,57 +203,31 @@ struct FormModalityTests {
         try await settle { NSApp.modalWindow == nil }
         try await Task.sleep(for: .milliseconds(300))
 
-        let open = NSApp.windows.filter { $0.isVisible && $0.title == "Session settings" }
+        let open = NSApp.windows.filter { $0.isVisible && $0.title == "Session Settings" }
         for window in open { AppModal.end(window); window.close() }
         #expect(open.isEmpty, "the form came back")
         #expect(NSApp.modalWindow == nil)
         #expect(presenter.route == nil)
     }
-
-    /// How the Appearance window is made modal: SwiftUI creates that window, so
-    /// the view inside it does the work.
-    @Test func aSwiftUIWindowWithModalWhileOpenBlocksTheAppUntilItCloses() async throws {
-        let main = testWindow(NSRect(x: 200, y: 200, width: 900, height: 600), [.titled])
-        main.orderFront(nil)
-        defer { main.close() }
-
-        var states: [Bool] = []
-        let panel = testWindow(NSRect(x: 300, y: 300, width: 400, height: 300), [.titled, .closable])
-        panel.contentView = NSHostingView(rootView: Color.clear.background(ModalWhileOpen { states.append($0) }))
-        panel.makeKeyAndOrderFront(nil)
-
-        try await settle { NSApp.modalWindow === panel }
-        #expect(NSApp.modalWindow === panel)
-        #expect(!main.isMovable)
-        #expect(states == [true])
-
-        panel.performClose(nil)
-        try await settle { NSApp.modalWindow == nil && main.isMovable }
-        #expect(NSApp.modalWindow == nil)
-        #expect(main.isMovable)
-        #expect(states == [true, false])
-    }
 }
 
 @MainActor
 struct WindowDraggingTests {
-    /// Only the titlebar moves a window; the window's name in it must not get
-    /// in the way of that.
+    /// Only the titlebar moves a window. Dragging the background did too, and
+    /// a drag begun on a quiet part of the sidebar carried the window away.
     @Test func windowsMoveByTheirTitlebarOnly() async throws {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 600, height: 400),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
-        window.contentView = NSHostingView(rootView: Color.clear.background(
-            WindowConfigurator(theme: .graphite, toolbarHeight: 28, minSize: .zero, titlebarTitle: "Test")))
+        window.isMovableByWindowBackground = true
+        window.contentView = NSHostingView(rootView: Color.clear.background(WindowConfigurator(theme: .graphite)))
         window.orderFront(nil)
         defer { window.close() }
 
-        for _ in 0..<40 where window.titlebarAccessoryViewControllers.isEmpty {
+        for _ in 0..<40 where window.isMovableByWindowBackground {
             try await Task.sleep(for: .milliseconds(25))
         }
         #expect(!window.isMovableByWindowBackground)
-        let name = try #require(window.titlebarAccessoryViewControllers.first?.view)
-        #expect(name.mouseDownCanMoveWindow)
     }
 }

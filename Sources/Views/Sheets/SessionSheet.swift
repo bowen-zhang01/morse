@@ -2,20 +2,14 @@ import SwiftUI
 
 /// Creates a session, or edits an existing one.
 ///
-/// The reference mockup stacks this form into a single 1170pt column, which
-/// cannot fit a sheet on an 800pt window without scrolling. The same fields are
-/// laid out in two columns here — connection on the left, authentication and
-/// the jump chain on the right — so nothing is hidden or scrolled away.
+/// One column, in the order the answers are known: what it is called, where
+/// it is, how to log in. What a type adds comes next, then the way through
+/// jump hosts, and how it looks in the sidebar last.
 struct SessionSheet: View {
     enum Mode: Hashable {
         case create(parentGroupID: String?)
         case edit(sessionID: String)
     }
-
-    private static let columnWidth: CGFloat = 330
-    /// The fields' width. Their scroll view is a lane wider, for the bar.
-    private static let rightColumnWidth: CGFloat = 406
-    private static let margin: CGFloat = 28
 
     @Environment(\.theme) private var theme
     @Environment(\.closeForm) private var close
@@ -69,7 +63,6 @@ struct SessionSheet: View {
     /// opens. Only their existence is read — the secrets never enter the UI.
     @State private var storedAccounts: Set<String> = []
     @State private var didLoad = false
-    @State private var isGroupPickerOpen = false
 
     private var isEditing: Bool {
         if case .edit = mode { return true }
@@ -85,79 +78,55 @@ struct SessionSheet: View {
         sessionStore.groupOptions()
     }
 
-    private var groupColor: RGB? {
-        guard let parentID else { return nil }
-        return GroupColor.rgb(for: sessionStore.effectiveColorID(ofGroup: parentID))
+    private var groupColorID: String? {
+        parentID.flatMap { sessionStore.effectiveColorID(ofGroup: $0) }
     }
+
+    private var hasGroupColor: Bool { GroupColor.rgb(for: groupColorID) != nil }
 
     /// What the session will show: its group's color when the group has one,
     /// otherwise its own (`GroupColor.sessionColorID`).
-    private var sessionColor: RGB? {
-        groupColor ?? GroupColor.rgb(for: colorID)
-    }
-
-    private var groupPath: [String] {
-        guard let parentID else { return [] }
-        return sessionStore.groupPath(parentID)
+    private var tileColor: RGB? {
+        GroupColor.rgb(for: GroupColor.sessionColorID(own: colorID, inherited: groupColorID), on: theme)
     }
 
     /// With no groups at all, saving creates the first one
     /// (`SessionStore.createSession`), and the field says so.
-    private var groupName: String { groupPath.last ?? SessionStore.firstGroupName }
+    private var groupName: String {
+        parentID.flatMap { sessionStore.groupPath($0).last } ?? SessionStore.firstGroupName
+    }
+
+    /// Two sessions cannot share a name: it is what a jump host refers to.
+    private var nameProblem: String? {
+        let typed = name.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, typed != editingSessionID, sessionStore.session(typed) != nil else { return nil }
+        return "There is already a session named “\(typed)”."
+    }
 
     @State private var reconnectCount = 0
     @State private var confirmsReconnect = false
 
+    /// The tabs of the session being edited, in every workspace.
+    private var openTabs: [Connection] {
+        editingSessionID.flatMap { sessionStore.session($0) }.map(connectionStore.reconnectableTabs) ?? []
+    }
+
     private func requestReconnect() {
-        reconnectCount = editingSessionID.flatMap { sessionStore.session($0) }.map {
-            connectionStore.reconnectableTabs(for: $0).filter { $0.state.isRunning }.count
-        } ?? 0
+        reconnectCount = openTabs.filter { $0.state.isRunning }.count
         if reconnectCount > 0 { confirmsReconnect = true }
         else { save(thenConnect: true) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(
-                title: isEditing ? "Session settings" : "New session",
-                horizontalPadding: 28
-            ) {
-                SegmentedPicker(options: SessionKind.allCases, selection: kindSelection,
-                                label: \.label, title: "Session type")
-                    .frame(width: 330)
-            }
-
-            HStack(alignment: .top, spacing: 28) {
-                connectionColumn.frame(width: Self.columnWidth)
-
-                // The jump chain is the only part that grows without bound, so
-                // this column scrolls instead of stretching the sheet past the
-                // window and taking the footer buttons with it.
-                //
-                // The bar's lane is taken out of the right margin: the fields
-                // keep a fixed width, and the scroll view is one lane wider.
-                // With no bar the lane is empty margin, so both sides read 28;
-                // with the bar it sits in the lane, and nothing moves.
-                ScrollView {
-                    authenticationColumn
-                        .frame(width: Self.rightColumnWidth, alignment: .leading)
-                        // Held to the leading edge: a ScrollView centres content
-                        // narrower than itself, which split the lane between
-                        // both sides and shifted the column when the bar came.
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
-                }
-                .frame(width: Self.rightColumnWidth + SlimScroller.lane)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.leading, Self.margin)
-            .padding(.trailing, Self.margin - SlimScroller.lane)
-            .padding(.vertical, 20)
-
-            footer
+        FormScaffold(width: 600, height: 640) {
+            identity
+            connection
+            if kind.hasTerminal { terminal }
+            jumpHosts
+            appearance
+        } actions: {
+            actions
         }
-        .frame(width: 820, height: 648)
-        .background(theme.chrome.color)
         .onAppear(perform: load)
         .alert("Could not save S3 credentials in Keychain.", isPresented: $keychainFailure) {
             Button("OK") {}
@@ -170,223 +139,22 @@ struct SessionSheet: View {
         }
     }
 
-    // MARK: - Left column
+    // MARK: - What it is
 
-    private var connectionColumn: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Name") {
-                SBTextField(text: $name, placeholder: "prod-web-03",
-                            font: SBFont.ui(14))
+    private var identity: some View {
+        Section {
+            FormRow(label: "Name") {
+                // As it will stand in the sidebar once connected.
+                MachineTile(symbol: icon.symbolName, color: tileColor, status: .connected, size: 24)
+                    .accessibilityHidden(true)
+                SBTextField(text: $name, placeholder: "prod-web-03", label: "Name")
             }
-
-            if kind == .s3 {
-                FormField(label: "Endpoint") {
-                    SBTextField(text: $endpoint, placeholder: "https://storage.example.com", font: SBFont.mono(13))
-                }
-                FormField(label: "Bucket") {
-                    SBTextField(text: $s3.bucket, placeholder: "Leave blank to list buckets", font: SBFont.mono(13))
-                }
+            if let nameProblem { FormProblem(nameProblem) }
+            FormChoice(title: "Type", options: SessionKind.allCases, selection: kindSelection, label: \.label)
+            if groupOptions.isEmpty {
+                ValueRow("Group", "\(groupName) (new)")
             } else {
-                hostAndUser
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                FormLabel("Group")
-                groupPicker
-            }
-            iconPicker
-            colorAndPin
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var hostAndUser: some View {
-        Group {
-            HStack(alignment: .bottom, spacing: 12) {
-                FormField(label: "Host") {
-                    SBTextField(text: $host, placeholder: "10.0.1.14", font: SBFont.mono(13))
-                }
-                FormField(label: "Port") {
-                    SBTextField(text: $port, placeholder: String(kind.defaultPort), font: SBFont.mono(13))
-                }
-                .frame(width: 84)
-            }
-
-            // Telnet has no user of its own: the server asks on screen.
-            if kind != .telnet {
-                FormField(label: kind == .vnc ? "User (ARD or TLS username login)" : "User") {
-                    SBTextField(text: $user, placeholder: kind == .vnc ? "optional" : "deploy", font: SBFont.mono(13))
-                }
-            }
-        }
-    }
-
-    /// A button that drops the same parent list the group settings sheet uses.
-    /// `Menu` with a custom label collapses it, so this is a plain popover.
-    /// With no groups there is nothing to pick — the popover came up as an
-    /// empty frame, a lone dot — so the field only names the group to come.
-    @ViewBuilder
-    private var groupPicker: some View {
-        if groupOptions.isEmpty {
-            groupField(isPicker: false)
-                .accessibilityElement(children: .combine)
-        } else {
-            groupPickerButton
-        }
-    }
-
-    private func groupField(isPicker: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: groupColor == nil ? "folder" : "folder.fill")
-                .font(.system(size: 11))
-                .foregroundStyle((groupColor ?? theme.textMuted).color)
-            if groupPath.count > 1 {
-                Text(groupPath.dropLast().joined(separator: " / ") + " /")
-                    .font(SBFont.ui(14))
-                    .foregroundStyle(theme.textMuted.color)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
-            Text(groupName)
-                .font(SBFont.ui(14))
-                .foregroundStyle(theme.text.color)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if isPicker {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(theme.textMuted.color)
-            } else {
-                Text("new group")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textMuted.color)
-            }
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .frame(height: 36)
-        .frame(maxWidth: .infinity)
-        .background(FieldBackground(theme: theme))
-        .contentShape(Rectangle())
-    }
-
-    private var groupPickerButton: some View {
-        Button {
-            isGroupPickerOpen.toggle()
-        } label: {
-            groupField(isPicker: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Group: \(groupName)")
-        .popover(isPresented: $isGroupPickerOpen, arrowEdge: .bottom) {
-            ScrollView {
-                ParentGroupList(options: parentPickerOptions, selection: parentSelection)
-                    .padding(10)
-                    .background(ThinScroller(isDark: theme.isDark, alwaysVisible: true))
-            }
-            .frame(width: 260)
-            .frame(maxHeight: 280)
-            .background(theme.elevated.color)
-            .environment(\.theme, theme)
-        }
-    }
-
-    private var parentPickerOptions: [ParentGroupList.ParentOption] {
-        groupOptions.map {
-            ParentGroupList.ParentOption(id: $0.id, label: $0.name,
-                                         depth: $0.depth, colorID: $0.colorID)
-        }
-    }
-
-    /// Selecting a group closes the popover; a session always has one.
-    private var parentSelection: Binding<String?> {
-        Binding(
-            get: { parentID },
-            set: { newValue in
-                guard let newValue else { return }
-                parentID = newValue
-                isGroupPickerOpen = false
-            }
-        )
-    }
-
-    /// A plain `Grid`, not a `LazyVGrid`: in the form window the lazy grid kept
-    /// its height but never made its cells, and the icons were simply missing
-    /// (an image of the form rendered with `cacheDisplay` showed them, so only
-    /// the real window gave it away). Twelve icons gain nothing from laziness.
-    private var iconPicker: some View {
-        let icons = SessionIcon.allCases
-        let perRow = 6
-        return VStack(alignment: .leading, spacing: 6) {
-            FormLabel("Icon")
-            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-                ForEach(Array(stride(from: 0, to: icons.count, by: perRow)), id: \.self) { start in
-                    GridRow {
-                        ForEach(icons[start..<min(start + perRow, icons.count)]) { candidate in
-                            iconButton(candidate)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func iconButton(_ candidate: SessionIcon) -> some View {
-        let isOn = candidate == icon
-        return Button { icon = candidate } label: {
-            Image(systemName: candidate.symbolName)
-                .font(.system(size: 14))
-                .foregroundStyle(isOn ? (sessionColor ?? theme.accent).color
-                                      : theme.textSecondary.color)
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isOn ? (sessionColor?.tileFill ?? theme.accent.tileFill)
-                                   : theme.field.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(isOn ? (sessionColor ?? theme.accent).color
-                                           : theme.border.color, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(candidate.label)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    /// The session's color and the pin. A colored group sets the color of
-    /// every session in it, so there the swatches give way to a note; the
-    /// session's own color is kept, untouched, for when it moves out.
-    private var colorAndPin: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                FormLabel("Color")
-                Spacer(minLength: 0)
-                if kind.hasTerminal {
-                    Toggle(isOn: $logs) {
-                        Text("Log to file")
-                            .font(SBFont.ui(13))
-                            .foregroundStyle(theme.text.color)
-                    }
-                    .toggleStyle(.checkbox)
-                    .tint(theme.accent.color)
-                    .help("Each tab of this session writes its output to the log folder (Settings ▸ Terminal ▸ Logs).")
-                }
-                Toggle(isOn: $pinToTop) {
-                    Text("Pin to top")
-                        .font(SBFont.ui(13))
-                        .foregroundStyle(theme.text.color)
-                }
-                .toggleStyle(.checkbox)
-                .tint(theme.accent.color)
-            }
-            if groupColor == nil {
-                ColorSwatchRow(selection: $colorID, surface: theme.chrome,
-                               inherited: nil, diameter: 24)
-            } else {
-                InsetNote(text: "Sessions in a colored group take its color. To give this one its own, move it out of the group.")
+                GroupPicker(title: "Group", selection: $parentID)
             }
         }
     }
@@ -406,74 +174,299 @@ struct SessionSheet: View {
         )
     }
 
-    // MARK: - Right column
+    // MARK: - Where it is and how to log in
 
     @ViewBuilder
-    private var authenticationColumn: some View {
-        if kind == .s3 {
-            s3Fields
-        } else if kind == .vnc {
-            VStack(alignment: .leading, spacing: 16) {
-                passwordFields
-                InsetNote(text: "Use the server's VNC password, or a user and password for Apple Remote Desktop or TLS username login. Classic VNC passwords use only the first 8 bytes.")
-                FormField(label: "Keyboard") {
-                    SegmentedPicker(options: VNCOptions.Keyboard.allCases, selection: $vnc.keyboard,
-                                    label: \.label, title: "Remote keyboard")
-                }
-                InsetNote(text: "Copy, paste and other Edit commands use Command on macOS and Control on Windows and Linux. App shortcuts stay local.")
-                FormField(label: "Picture") {
-                    SegmentedPicker(options: VNCOptions.Quality.allCases, selection: $vnc.quality,
-                                    label: \.label, title: "VNC picture quality")
-                }
-                InsetNote(text: "Balanced uses full color and moderate compression. Sharp uses stronger compression. Fast uses fewer colors and lighter compression. All profiles avoid JPEG artifacts.")
-                FormField(label: "Scale") {
-                    Picker("Scale", selection: $vnc.zoom) {
-                        Text("Fit tab").tag(0)
-                        ForEach(VNCDesktop.zoomSteps, id: \.self) { Text("\($0)%").tag($0) }
-                        if vnc.zoom != 0, !VNCDesktop.zoomSteps.contains(vnc.zoom) {
-                            Text("\(vnc.zoom)%").tag(vnc.zoom)
-                        }
-                    }.labelsHidden()
-                }
-                checkbox("View only", isOn: $vnc.viewOnly)
-                checkbox("Share clipboard", isOn: $vnc.clipboard)
-                    .help("Share text with VNC servers. Transfer files through the SFTP sidebar.")
-                if vnc.clipboard {
-                    checkbox("Mac → server", isOn: $vnc.sendClipboard)
-                    checkbox("Server → Mac", isOn: $vnc.receiveClipboard)
-                }
-                vncFileAccessSection
-                checkbox("Reconnect after connection loss", isOn: $vnc.autoReconnect)
-                FormField(label: "Transport") {
-                    SegmentedPicker(options: VNCOptions.Security.allCases, selection: $vnc.security,
-                                    label: \.label, title: "VNC transport security")
-                }
-                checkbox("Allow servers without authentication", isOn: $vnc.allowNoAuth)
-                InsetNote(text: vnc.security == .tls
-                    ? "Requires VeNCrypt with an X.509 server certificate, checked by macOS or explicitly trusted here. Anonymous TLS and plain connections are refused."
-                    : "Standard VNC screen traffic is unencrypted. Use a trusted network or SSH jump hosts, or choose Require TLS if your server supports X.509 VeNCrypt.")
-                jumpHostsSection
+    private var connection: some View {
+        switch kind {
+        case .ssh, .sftp:
+            address
+            sshSignIn
+        case .rdp:
+            address
+            rdpSignIn
+            rdpDisplay
+            rdpSharing
+        case .telnet:
+            address
+            telnetSignIn
+        case .vnc:
+            address
+            vncSignIn
+            vncDesktop
+            vncClipboard
+            vncFiles
+        case .s3:
+            s3Address
+            s3SignIn
+        }
+    }
+
+    private var address: some View {
+        Section("Address") {
+            FormRow(label: "Host") {
+                AddressFields(host: $host, port: $port, hostPlaceholder: "10.0.1.14",
+                              portPlaceholder: String(kind.defaultPort))
             }
-        } else if kind == .rdp {
-            rdpColumn
-        } else if kind == .telnet {
-            telnetColumn
-        } else {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    FormLabel("Authentication")
-                    SegmentedPicker(options: SessionAuth.allCases,
-                                    selection: $authMode,
-                                    label: \.label,
-                                    title: "Authentication method")
+            // Telnet has no user of its own: the server asks on screen.
+            if kind != .telnet {
+                FormRow(label: "User") {
+                    SBTextField(text: $user, placeholder: kind == .vnc ? "Optional" : "deploy",
+                                label: "User", isMono: true)
                 }
-
-                if authMode == .key { keyFields } else { passwordFields }
-
-                jumpHostsSection
             }
         }
     }
+
+    private var sshSignIn: some View {
+        Section("Login") {
+            FormChoice(title: "Authentication", options: SessionAuth.allCases, selection: $authMode, label: \.label)
+            if authMode == .key {
+                keyFileRow("Key file", path: $keyPath)
+                secretRow("Key passphrase", text: $passphrase, account: passphraseAccount)
+            } else {
+                secretRow("Password", text: $password, account: sessionPasswordAccount)
+            }
+            keychainToggle
+        }
+    }
+
+    private var telnetSignIn: some View {
+        Section {
+            ValueRow("User and password", "Asked for in the terminal")
+        } header: {
+            Text("Login")
+        } footer: {
+            FormNote("Telnet is not encrypted: what is typed, passwords included, crosses the network as it is. Use it for gear that speaks nothing else, on a network you trust. With jump hosts, ssh protects it as far as the last one, and the rest of the way is plain.")
+        }
+    }
+
+    private var keychainToggle: some View {
+        Toggle("Save to Keychain", isOn: $saveToKeychain)
+    }
+
+    private func keyFileRow(_ label: String, spoken: String? = nil, path: Binding<String>) -> some View {
+        FormRow(label: label) {
+            PathField(path: path, placeholder: Session.defaultKeyPath, label: spoken ?? label) {
+                KeyFilePicker.choose(startingAt: $0)
+            }
+        }
+    }
+
+    /// A password-like row that knows whether the Keychain already has a value
+    /// for it. An empty field then means "keep what is stored", not "none".
+    private func secretRow(_ label: String, spoken: String? = nil, text: Binding<String>,
+                           placeholder: String = "Ask on connect", account: String?) -> some View {
+        let isStored = account.map(storedAccounts.contains) ?? false
+        return FormRow(label: label) {
+            SBTextField(text: text, placeholder: isStored ? "Saved in Keychain" : placeholder,
+                        label: spoken ?? label, isSecure: true)
+            if isStored, let account {
+                Button("Forget") {
+                    KeychainStore.shared.delete(account)
+                    storedAccounts.remove(account)
+                }
+                .help("Remove the saved \(label.lowercased()) from the Keychain")
+                .accessibilityLabel("Forget \(spoken ?? label)")
+            }
+        }
+    }
+
+    // MARK: - Terminal
+
+    private var terminal: some View {
+        Section("Terminal") {
+            if kind == .telnet {
+                FormChoice(title: "Return sends", options: TelnetLineEnding.allCases, selection: $telnetLineEnding,
+                           label: \.rawValue)
+            }
+            Toggle(isOn: $logs) {
+                CaptionedLabel("Log to file", "Each tab writes its output to the log folder in Settings.")
+            }
+        }
+    }
+
+    // MARK: - Remote desktop
+
+    /// The picker's two choices; a fixed size's numbers live in their fields.
+    enum DisplayChoice: String, CaseIterable, Identifiable {
+        case fitTab, fixed
+        var id: String { rawValue }
+        var label: String { self == .fitTab ? "Fit to Tab" : "Fixed Size" }
+    }
+
+    /// A remote desktop logs in with a password, optionally in a domain;
+    /// the jump hosts carry it over ssh as they would a shell.
+    private var rdpSignIn: some View {
+        Section("Login") {
+            FormRow(label: "Domain") {
+                SBTextField(text: $rdp.domain, placeholder: "Optional", label: "Domain", isMono: true)
+            }
+            secretRow("Password", text: $password, account: sessionPasswordAccount)
+            keychainToggle
+        }
+    }
+
+    private var rdpDisplay: some View {
+        Section {
+            FormChoice(title: "Size", options: DisplayChoice.allCases, selection: $displayChoice, label: \.label)
+            if displayChoice == .fixed {
+                FormRow(label: "Width × height") {
+                    SBTextField(text: $fixedWidth, placeholder: "1920", label: "Width", isMono: true)
+                        .frame(width: 84)
+                    Text(verbatim: "×").foregroundStyle(theme.textSecondary.color).accessibilityHidden(true)
+                    SBTextField(text: $fixedHeight, placeholder: "1080", label: "Height", isMono: true)
+                        .frame(width: 84)
+                }
+            }
+            zoomPicker("Zoom", selection: $rdp.zoom, steps: RDPDesktop.zoomSteps)
+            Toggle("Sharp on Retina displays", isOn: $rdp.sharpOnRetina)
+        } header: {
+            Text("Display")
+        } footer: {
+            FormNote("With Sharp on, Windows draws text and windows at the zoom itself. Linux servers (xrdp) ignore it and look small: turn it off for them, and the picture is enlarged here instead.")
+        }
+    }
+
+    private var rdpSharing: some View {
+        Section {
+            Toggle(isOn: $rdp.clipboard) {
+                CaptionedLabel("Share the clipboard", "Text and files, both ways.")
+            }
+            Toggle("Play sound", isOn: $rdp.sound)
+            FormRow(label: "Shared folder") {
+                PathField(path: $rdp.sharedFolder, placeholder: "None", label: "Shared folder") {
+                    FolderPicker.choose(startingAt: $0)
+                }
+            }
+        } header: {
+            Text("Sharing")
+        } footer: {
+            FormNote("The server sees the shared folder as a drive, and can read and write in it while connected.")
+        }
+    }
+
+    /// `fits` offers "Fit to Tab", stored as zero.
+    private func zoomPicker(_ title: String, selection: Binding<Int>, steps: [Int], fits: Bool = false) -> some View {
+        Picker(title, selection: selection) {
+            if fits {
+                Text("Fit to Tab").tag(0)
+                Divider()
+            }
+            ForEach(steps, id: \.self) { Text(verbatim: "\($0)%").tag($0) }
+            // Set from the tab, to a step this list does not have.
+            if !steps.contains(selection.wrappedValue), !(fits && selection.wrappedValue == 0) {
+                Text(verbatim: "\(selection.wrappedValue)%").tag(selection.wrappedValue)
+            }
+        }
+    }
+
+    // MARK: - VNC
+
+    private var vncSignIn: some View {
+        Section {
+            secretRow("Password", text: $password, account: sessionPasswordAccount)
+            keychainToggle
+            FormChoice(title: "Security", options: VNCOptions.Security.allCases, selection: $vnc.security,
+                       label: \.label)
+            Toggle("Allow servers without authentication", isOn: $vnc.allowNoAuth)
+        } header: {
+            Text("Login")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                FormNote("Use the server’s VNC password, or a user and password for Apple Remote Desktop and TLS username logins. Classic VNC passwords use only the first 8 bytes.")
+                FormNote(vnc.security == .tls
+                    ? "Requires VeNCrypt with an X.509 server certificate, checked by macOS or explicitly trusted here. Anonymous TLS and plain connections are refused."
+                    : "Standard VNC screen traffic is unencrypted. Use a trusted network or SSH jump hosts, or choose Require TLS if the server supports X.509 VeNCrypt.")
+            }
+        }
+    }
+
+    private var vncDesktop: some View {
+        Section {
+            FormChoice(title: "Remote system", options: VNCOptions.Keyboard.allCases, selection: $vnc.keyboard,
+                       label: \.label)
+            FormChoice(title: "Picture", options: VNCOptions.Quality.allCases, selection: $vnc.quality, label: \.label)
+            zoomPicker("Zoom", selection: $vnc.zoom, steps: VNCDesktop.zoomSteps, fits: true)
+            Toggle("View only", isOn: $vnc.viewOnly)
+            Toggle("Reconnect when the connection drops", isOn: $vnc.autoReconnect)
+        } header: {
+            Text("Desktop")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                FormNote("Copy, Paste and the other Edit commands are sent with the remote system’s own key: Command on macOS, Control on Windows and Linux.")
+                FormNote("Balanced uses full color and moderate compression, Sharp compresses more, and Fast uses fewer colors and compresses less.")
+            }
+        }
+    }
+
+    private var vncClipboard: some View {
+        Section("Clipboard") {
+            Toggle("Share text", isOn: $vnc.clipboard)
+            if vnc.clipboard {
+                Toggle("From this Mac to the server", isOn: $vnc.sendClipboard)
+                Toggle("From the server to this Mac", isOn: $vnc.receiveClipboard)
+            }
+        }
+    }
+
+    private var vncFiles: some View {
+        Section {
+            if vnc.fileSSHSessionID == nil || vncFileAccessEnabled {
+                Toggle("Browse and transfer files over SSH", isOn: $vncFileAccessEnabled)
+            }
+            if vncFileAccessEnabled {
+                FormRow(label: "SSH host") {
+                    AddressFields(host: $vncFileAccess.host, port: $vncFilePort, hostPlaceholder: "Same as VNC host",
+                                  portPlaceholder: "22", hostLabel: "SSH host", portLabel: "SSH port")
+                }
+                FormRow(label: "SSH user") {
+                    SBTextField(text: $vncFileAccess.user, placeholder: "Account on the server", label: "SSH user",
+                                isMono: true)
+                }
+                FormChoice(title: "SSH authentication", options: SessionAuth.allCases, selection: $vncFileAccess.auth,
+                           label: \.label)
+                if vncFileAccess.auth == .key {
+                    keyFileRow("SSH key file", path: $vncFileAccess.keyPath)
+                    secretRow("SSH key passphrase", text: $vncFilePassphrase, account: vncFilePassphraseAccount)
+                } else {
+                    secretRow("SSH password", text: $vncFilePassword, account: vncFilePasswordAccount)
+                }
+            } else if let id = vnc.fileSSHSessionID {
+                savedFileAccess(id)
+            }
+        } header: {
+            Text("Files")
+        } footer: {
+            FormNote(vncFileAccessEnabled
+                ? "SSH uses this session’s jump hosts. Leave the host blank if it is the same computer; SSH often has a different user and port from VNC."
+                : "The inspector then shows the same computer’s files beside the desktop. VNC and SSH log in separately.")
+        }
+    }
+
+    /// Sessions from before file access had settings of its own point at a
+    /// saved SSH session instead.
+    private func savedFileAccess(_ id: UUID) -> some View {
+        let linked = sessionStore.sessions.values.first { $0.persistentID == id && $0.kind == .ssh }
+        return LabeledContent {
+            Button("Copy Settings Here") {
+                if let linked {
+                    vncFileAccess.host = linked.host
+                    vncFilePort = String(linked.port)
+                    vncFileAccess.user = linked.user
+                    vncFileAccess.auth = linked.auth
+                    vncFileAccess.keyPath = linked.keyPath
+                }
+                vncFileAccessEnabled = true
+            }
+            .help("Then check the jump hosts and the login before saving")
+            Button("Stop Using") { vnc.fileSSHSessionID = nil }
+        } label: {
+            CaptionedLabel("From the session “\(linked?.id ?? "missing")”", "Files use that session’s SSH settings.")
+        }
+    }
+
+    // MARK: - S3
 
     private var s3Identity: UUID? {
         guard let id = editingSessionID, let saved = sessionStore.session(id), saved.kind == .s3,
@@ -482,264 +475,45 @@ struct SessionSheet: View {
         return saved.persistentID
     }
 
-    private var s3Fields: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Toggle("Anonymous access", isOn: Binding(
-                get: { s3.isAnonymous },
-                set: { s3.anonymous = $0 }
-            ))
-            if s3.isAnonymous {
-                Text("Read and download publicly accessible objects. Enter a bucket name.")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                FormField(label: "Access Key ID") {
-                    SBTextField(text: $accessKey, placeholder: "Access key", font: SBFont.mono(13))
-                }
-                secretField(label: "Secret Access Key", text: $s3Secret, placeholder: "Required",
-                            account: s3Identity.map(S3Options.secretAccount))
-                VStack(alignment: .leading, spacing: 6) {
-                    secretField(label: "Session Token", text: $sessionToken, placeholder: "Optional, for temporary credentials",
-                                account: s3Identity.map(S3Options.tokenAccount))
-                    Text("Termstead saves the secret key and token in Keychain.")
-                        .font(SBFont.ui(12))
-                        .foregroundStyle(theme.textSecondary.color)
-                }
+    private var s3Address: some View {
+        Section {
+            FormRow(label: "Endpoint") {
+                SBTextField(text: $endpoint, placeholder: "https://storage.example.com", label: "Endpoint", isMono: true)
             }
-            FormField(label: "Region") {
-                SBTextField(text: $s3.region, placeholder: "us-east-1", font: SBFont.mono(13))
+            FormRow(label: "Region") {
+                SBTextField(text: $s3.region, placeholder: "us-east-1", label: "Region", isMono: true)
             }
-            FormField(label: "Bucket addressing") {
-                SegmentedPicker(options: S3Options.Addressing.allCases, selection: $s3.addressing,
-                                label: \.rawValue, title: "Bucket addressing")
+            FormRow(label: "Bucket") {
+                SBTextField(text: $s3.bucket, placeholder: s3.isAnonymous ? "Required" : "All buckets",
+                            label: "Bucket", isMono: true)
             }
-            InsetNote(text: "Use an HTTPS endpoint without a bucket or path. HTTP is allowed on localhost for testing. If you cannot list buckets, enter the bucket name.")
-            jumpHostsSection
+            FormChoice(title: "Bucket addressing", options: S3Options.Addressing.allCases, selection: $s3.addressing,
+                       label: \.rawValue)
+        } header: {
+            Text("Address")
+        } footer: {
+            FormNote("Use an HTTPS endpoint without a bucket or path. HTTP is allowed on localhost for testing. If you cannot list buckets, enter the bucket’s name.")
         }
     }
 
-    private var telnetColumn: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Enter sends") {
-                SegmentedPicker(options: TelnetLineEnding.allCases, selection: $telnetLineEnding,
-                                label: \.rawValue, title: "Enter sends")
+    private var s3SignIn: some View {
+        Section {
+            Toggle(isOn: Binding(get: { s3.isAnonymous }, set: { s3.anonymous = $0 })) {
+                CaptionedLabel("Anonymous access", "Read and download public objects of one bucket.")
             }
-            VStack(alignment: .leading, spacing: 12) {
-                FormLabel("Login")
-                InsetNote(text: "The server asks for its user and password in the terminal, as Telnet does. Nothing is stored.")
-                InsetNote(text: "Telnet is not encrypted: what is typed, passwords included, crosses the network as it is. Use it for gear that speaks nothing else, on a network you trust. With jump hosts, ssh protects it as far as the last one, and the rest of the way is plain.")
+            if !s3.isAnonymous {
+                FormRow(label: "Access key ID") {
+                    SBTextField(text: $accessKey, placeholder: "Required", label: "Access key ID", isMono: true)
+                }
+                secretRow("Secret access key", text: $s3Secret, placeholder: "Required",
+                          account: s3Identity.map(S3Options.secretAccount))
+                secretRow("Session token", text: $sessionToken, placeholder: "For temporary credentials",
+                          account: s3Identity.map(S3Options.tokenAccount))
             }
-            jumpHostsSection
-        }
-    }
-
-    /// A remote desktop logs in with a password, optionally in a domain;
-    /// the jump hosts carry it over ssh as they would a shell.
-    private var rdpColumn: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Domain (optional)") {
-                SBTextField(text: $rdp.domain, placeholder: "CORP", font: SBFont.mono(13))
-            }
-            passwordFields
-
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    FormLabel("Display")
-                    SegmentedPicker(options: DisplayChoice.allCases, selection: $displayChoice,
-                                    label: \.label, title: "Display size")
-                }
-                if displayChoice == .fixed {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        FormField(label: "Width") {
-                            SBTextField(text: $fixedWidth, placeholder: "1920", font: SBFont.mono(13))
-                        }
-                        Text("×")
-                            .font(SBFont.ui(14))
-                            .foregroundStyle(theme.textMuted.color)
-                            .frame(height: 36)
-                        FormField(label: "Height") {
-                            SBTextField(text: $fixedHeight, placeholder: "1080", font: SBFont.mono(13))
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    FormLabel("Zoom")
-                    SegmentedPicker(options: RDPDesktop.zoomSteps.map(ZoomChoice.init), selection: zoomChoice,
-                                    label: \.label, title: "Zoom", fontSize: 12)
-                }
-                checkbox("Sharp on Retina displays", isOn: $rdp.sharpOnRetina)
-                InsetNote(text: "Sharp: Windows draws text and windows at the zoom itself. Linux servers (xrdp) ignore it and look small — turn Sharp off for them, and the picture is enlarged here instead.")
-                checkbox("Share the clipboard: text and files", isOn: $rdp.clipboard)
-                checkbox("Play sound", isOn: $rdp.sound)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    FormField(label: "Shared folder (optional)") {
-                        SBTextField(text: $rdp.sharedFolder, placeholder: "None", font: SBFont.mono(13))
-                    }
-                    Button("Choose…") {
-                        if let path = FolderPicker.choose(startingAt: rdp.sharedFolder) { rdp.sharedFolder = path }
-                    }
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                      horizontalPadding: 14, filled: true))
-                }
-                InsetNote(text: "The server sees this folder as a drive, and can read and write in it while connected.")
-            }
-
-            jumpHostsSection
-        }
-    }
-
-    private func checkbox(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(SBFont.ui(13))
-                .foregroundStyle(theme.text.color)
-        }
-        .toggleStyle(.checkbox)
-        .tint(theme.accent.color)
-    }
-
-    /// A zoom step, for the segmented picker.
-    struct ZoomChoice: Identifiable, Hashable {
-        var percent: Int
-        var id: Int { percent }
-        var label: String { "\(percent)%" }
-    }
-
-    private var zoomChoice: Binding<ZoomChoice> {
-        Binding(get: { ZoomChoice(percent: rdp.zoom) }, set: { rdp.zoom = $0.percent })
-    }
-
-    /// The picker's two choices; a fixed size's numbers live in their fields.
-    enum DisplayChoice: String, CaseIterable, Identifiable {
-        case fitTab, fixed
-        var id: String { rawValue }
-        var label: String { self == .fitTab ? "Fit to tab" : "Fixed size" }
-    }
-
-    private var keyFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom, spacing: 8) {
-                FormField(label: "Key file") {
-                    SBTextField(text: $keyPath, placeholder: Session.defaultKeyPath,
-                                font: SBFont.mono(13))
-                }
-                Button("Choose…") {
-                    if let path = KeyFilePicker.choose(startingAt: keyPath) { keyPath = path }
-                }
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                  horizontalPadding: 14, filled: true))
-            }
-
-            secretField(label: "Key passphrase (optional)", text: $passphrase,
-                        placeholder: "Ask on connect", account: passphraseAccount)
-            keychainToggle
-        }
-    }
-
-    private var passwordFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            secretField(label: "Password", text: $password, placeholder: "Ask on connect",
-                        account: sessionPasswordAccount)
-            keychainToggle
-        }
-    }
-
-    private var vncFileAccessSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            FormLabel("File transfer")
-            InsetNote(text: "To upload or download files through SFTP, enable SSH access here inside this VNC session. The Files sidebar then browses the same computer beside the desktop. No separate SSH session or terminal tab is needed. VNC and SSH sign in separately.")
-            if vnc.fileSSHSessionID == nil || vncFileAccessEnabled {
-                checkbox("Enable SSH file transfer (SFTP)", isOn: $vncFileAccessEnabled)
-            }
-            if vncFileAccessEnabled {
-                HStack(alignment: .bottom, spacing: 8) {
-                    FormField(label: "SSH host") {
-                        SBTextField(text: $vncFileAccess.host, placeholder: "Same as VNC host", font: SBFont.mono(13))
-                    }
-                    FormField(label: "SSH port") {
-                        SBTextField(text: $vncFilePort, placeholder: "22", font: SBFont.mono(13))
-                    }
-                    .frame(width: 84)
-                }
-                FormField(label: "SSH user") {
-                    SBTextField(text: $vncFileAccess.user, placeholder: "Remote account", font: SBFont.mono(13))
-                }
-                FormField(label: "SSH authentication") {
-                    SegmentedPicker(options: SessionAuth.allCases, selection: $vncFileAccess.auth,
-                                    label: \.label, title: "SSH authentication method")
-                }
-                if vncFileAccess.auth == .key {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        FormField(label: "SSH key file") {
-                            SBTextField(text: $vncFileAccess.keyPath, placeholder: Session.defaultKeyPath,
-                                        font: SBFont.mono(13))
-                        }
-                        Button("Choose…") {
-                            if let path = KeyFilePicker.choose(startingAt: vncFileAccess.keyPath) {
-                                vncFileAccess.keyPath = path
-                            }
-                        }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                          horizontalPadding: 14, filled: true))
-                    }
-                    secretField(label: "SSH key passphrase (optional)", text: $vncFilePassphrase,
-                                placeholder: "Ask on connect", account: vncFilePassphraseAccount)
-                } else {
-                    secretField(label: "SSH password", text: $vncFilePassword,
-                                placeholder: "Ask on connect", account: vncFilePasswordAccount)
-                }
-                InsetNote(text: "SSH uses this VNC session's jump hosts. Leave SSH host blank if it is the same computer; SSH often uses a different user and port from VNC.")
-            } else if let id = vnc.fileSSHSessionID {
-                let linked = sessionStore.sessions.values.first { $0.persistentID == id && $0.kind == .ssh }
-                InsetNote(text: "File transfer currently uses the saved SSH session \"\(linked?.id ?? "(missing)")\". To keep the settings inside VNC instead, copy its SSH address below, then check the jump route and credentials before saving.")
-                Button("Copy SSH address into this VNC session") {
-                    if let linked {
-                        vncFileAccess.host = linked.host
-                        vncFilePort = String(linked.port)
-                        vncFileAccess.user = linked.user
-                        vncFileAccess.auth = linked.auth
-                        vncFileAccess.keyPath = linked.keyPath
-                    }
-                    vncFileAccessEnabled = true
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.accent.color)
-                Button("Stop using saved SSH settings") { vnc.fileSSHSessionID = nil }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.accent.color)
-            }
-        }
-    }
-
-    private var keychainToggle: some View {
-        checkbox("Save to Keychain", isOn: $saveToKeychain)
-    }
-
-    /// A password-like field that knows whether the Keychain already has a value
-    /// for it. An empty field then means "keep what is stored", not "none".
-    private func secretField(label: String, text: Binding<String>, placeholder: String,
-                             account: String?) -> some View {
-        let isStored = account.map(storedAccounts.contains) ?? false
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                FormLabel(label)
-                Spacer(minLength: 0)
-                if isStored, let account {
-                    Button("Forget") {
-                        KeychainStore.shared.delete(account)
-                        storedAccounts.remove(account)
-                    }
-                    .buttonStyle(.plain)
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.accent.color)
-                    .accessibilityLabel("Remove the saved \(label.lowercased()) from the Keychain")
-                }
-            }
-            SBTextField(text: text, placeholder: isStored ? "Saved in Keychain" : placeholder,
-                        font: SBFont.ui(14), isSecure: true)
+        } header: {
+            Text("Login")
+        } footer: {
+            if !s3.isAnonymous { FormNote("The secret key and the token are saved in your Keychain.") }
         }
     }
 
@@ -766,95 +540,106 @@ struct SessionSheet: View {
         return path.isEmpty ? nil : SSHLaunch.passphraseAccount(forKey: path)
     }
 
-    private var jumpHostsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Jump hosts")
-                    .font(SBFont.ui(13, .semibold))
-                    .foregroundStyle(theme.text.color)
-                Text("ProxyJump, in order")
-                    .font(SBFont.ui(12))
-                    .foregroundStyle(theme.textFaint.color)
-                Spacer(minLength: 0)
-            }
+    // MARK: - Jump hosts
 
-            if jumps.isEmpty {
-                InsetNote(text: "Direct connection, no intermediate hosts.")
+    /// A section per hop, in the order they are passed through, then the
+    /// whole route and the button that adds the next one.
+    @ViewBuilder
+    private var jumpHosts: some View {
+        ForEach(Array(jumps.enumerated()), id: \.element.id) { index, hop in
+            Section {
+                hopFields(number: index + 1, hop: binding(for: hop))
+            } header: {
+                hopHeader(index: index, id: hop.id)
             }
-
-            ForEach(Array(jumps.enumerated()), id: \.element.id) { index, _ in
-                jumpRow(index: index, hop: $jumps[index])
-            }
-
-            Button {
-                jumps.append(JumpHost(host: ""))
-            } label: {
-                Label("Add jump host", systemImage: "plus")
-                    .labelStyle(InlineIconLabelStyle(spacing: 6, iconSize: 11))
-            }
-            .buttonStyle(DashedButtonStyle(theme: theme, fontSize: 12.5))
-
-            routeSummary
         }
-        .padding(.top, 16)
-        .overlay(alignment: .top) { Divider1(theme.border) }
+        Section {
+            LabeledContent {
+                Button("Add Jump Host") { jumps.append(JumpHost(host: "")) }
+            } label: {
+                Text("Route")
+                Text(route)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityLabel(route.replacingOccurrences(of: "→", with: "to"))
+            }
+        } header: {
+            if jumps.isEmpty { Text("Jump Hosts") }
+        }
     }
 
-    /// The address on top, then how this hop authenticates, then whatever that
-    /// choice needs. A bastion often takes a different key from the host behind
-    /// it, so the chain cannot assume one credential all the way down.
-    /// One hop, laid out like the session's own fields: Host with its Port
-    /// beside it, User beneath, then authentication — labelled, rather than
-    /// squeezed onto one line. A header row names the hop and carries the move
-    /// and remove buttons at its right edge; the fields below run the full
-    /// width of the column, flush with the number and the "Add jump host" button.
-    private func jumpRow(index: Int, hop: Binding<JumpHost>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: Self.hopNumberGap) {
-                Text("\(index + 1)")
-                    .font(SBFont.ui(11.5, .semibold))
-                    .foregroundStyle(theme.text.color)
-                    .frame(width: Self.hopNumberSize, height: Self.hopNumberSize)
-                    .background(Circle().fill(theme.selected.color))
-                Text("Jump host")
-                    .font(SBFont.ui(13, .semibold))
-                    .foregroundStyle(theme.text.color)
-                Spacer(minLength: 0)
-                hopButtons(index: index, hop: hop)
+    private var route: String {
+        let typed = kind == .s3 ? S3Options.endpoint(endpoint)?.host ?? endpoint : host
+        let destination = typed.trimmingCharacters(in: .whitespaces)
+        return (["This Mac"] + jumps.map(\.hostPart) + [destination.isEmpty ? "…" : destination])
+            .joined(separator: " → ")
+    }
+
+    /// By id, not by place: a field being edited writes once more after its
+    /// hop was removed, and the place may be another hop's by then.
+    private func binding(for hop: JumpHost) -> Binding<JumpHost> {
+        Binding(
+            get: { jumps.first { $0.id == hop.id } ?? hop },
+            set: { new in
+                guard let index = jumps.firstIndex(where: { $0.id == hop.id }) else { return }
+                jumps[index] = new
             }
+        )
+    }
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .bottom, spacing: 12) {
-                    FormField(label: "Host") {
-                        SBTextField(text: hop.host, placeholder: "bastion-01 or a saved session",
-                                    font: SBFont.mono(13))
-                    }
-                    .accessibilityLabel("Host for jump host \(index + 1)")
-                    FormField(label: "Port") {
-                        SBTextField(text: portBinding(hop), placeholder: "22", font: SBFont.mono(13))
-                    }
-                    .frame(width: 84)
-                    .accessibilityLabel("Port for jump host \(index + 1)")
+    private func hopHeader(index: Int, id: UUID) -> some View {
+        HStack(spacing: 0) {
+            Text("Jump Host \(index + 1)")
+            Spacer(minLength: 0)
+            Group {
+                moveButton(index: index, by: -1)
+                moveButton(index: index, by: 1)
+                Button("Remove Jump Host \(index + 1)", systemImage: "trash") {
+                    jumps.removeAll { $0.id == id }
+                    jumpPasswords[id] = nil
                 }
-
-                FormField(label: "User") {
-                    SBTextField(text: hop.user, placeholder: "ssh default", font: SBFont.mono(13))
-                }
-                .accessibilityLabel("User for jump host \(index + 1)")
-
-                FormField(label: "Authentication") {
-                    SegmentedPicker(options: JumpHost.Auth.allCases,
-                                    selection: hop.auth,
-                                    label: hopAuthLabel,
-                                    title: "Auth for jump host \(index + 1)",
-                                    height: 28, fontSize: 12.5,
-                                    segmentCornerRadius: 6, cornerRadius: 9)
-                }
-
-                jumpCredentials(index: index, hop: hop)
+                .help("Remove")
             }
+            .borderlessIcons()
         }
-        .padding(.vertical, 6)
+    }
+
+    /// Swaps the hop with its neighbour; disabled at either end of the chain.
+    private func moveButton(index: Int, by offset: Int) -> some View {
+        let target = index + offset
+        let direction = offset < 0 ? "Up" : "Down"
+        return Button("Move Jump Host \(index + 1) \(direction)", systemImage: offset < 0 ? "arrow.up" : "arrow.down") {
+            guard jumps.indices.contains(target) else { return }
+            jumps.swapAt(index, target)
+        }
+        .help("Move \(direction)")
+        .disabled(!jumps.indices.contains(target))
+    }
+
+    /// The hop's address, then how it authenticates, then whatever that choice
+    /// needs. A bastion often takes a different key from the host behind it,
+    /// so the chain cannot assume one credential all the way down.
+    @ViewBuilder
+    private func hopFields(number: Int, hop: Binding<JumpHost>) -> some View {
+        FormRow(label: "Host") {
+            AddressFields(host: hop.host, port: portBinding(hop), hostPlaceholder: "bastion-01 or a saved session",
+                          portPlaceholder: "22", hostLabel: "Host for jump host \(number)",
+                          portLabel: "Port for jump host \(number)")
+        }
+        FormRow(label: "User") {
+            SBTextField(text: hop.user, placeholder: "ssh default", label: "User for jump host \(number)", isMono: true)
+        }
+        FormChoice(title: "Authentication", spokenTitle: "Authentication for jump host \(number)",
+                   options: JumpHost.Auth.allCases, selection: hop.auth, label: hopAuthLabel)
+        switch hop.wrappedValue.auth {
+        case .session:
+            EmptyView()
+        case .key:
+            keyFileRow("Key file", spoken: "Key file for jump host \(number)", path: hop.keyPath)
+        case .password:
+            secretRow("Password", spoken: "Password for jump host \(number)",
+                      text: passwordBinding(for: hop.wrappedValue.id),
+                      account: SSHLaunch.hopPasswordAccount(hop.wrappedValue.id))
+        }
     }
 
     /// A remote desktop's or a Telnet server's own login means nothing to
@@ -862,49 +647,8 @@ struct SessionSheet: View {
     /// session's, for a hop named after one — rather than "the same as this
     /// session".
     private func hopAuthLabel(_ auth: JumpHost.Auth) -> String {
-        !kind.usesSSHAuthentication && auth == .session ? "Default" : auth.shortLabel
-    }
-
-    private static let hopNumberSize: CGFloat = 22
-    private static let hopNumberGap: CGFloat = 8
-
-    /// Move up, move down and remove, at the right end of the hop's header.
-    private func hopButtons(index: Int, hop: Binding<JumpHost>) -> some View {
-        HStack(spacing: 6) {
-            moveButton(index: index, by: -1)
-            moveButton(index: index, by: 1)
-
-            Button {
-                let id = hop.wrappedValue.id
-                jumps.removeAll { $0.id == id }
-                jumpPasswords[id] = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 28, height: 28),
-                                         cornerRadius: 8, bordered: true, borderColor: theme.border))
-            .accessibilityLabel("Remove jump host \(index + 1)")
-        }
-    }
-
-    /// Swaps the hop with its neighbour; disabled at either end of the chain.
-    private func moveButton(index: Int, by offset: Int) -> some View {
-        let target = index + offset
-        let enabled = jumps.indices.contains(target)
-        return Button {
-            guard jumps.indices.contains(target) else { return }
-            jumps.swapAt(index, target)
-        } label: {
-            Image(systemName: offset < 0 ? "arrow.up" : "arrow.down")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle((enabled ? theme.textSecondary : theme.disabled).color)
-        }
-        .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 28, height: 28),
-                                     cornerRadius: 8, bordered: true, borderColor: theme.border))
-        .disabled(!enabled)
-        .accessibilityLabel("Move jump host \(index + 1) \(offset < 0 ? "up" : "down")")
+        guard auth == .session else { return auth.label }
+        return kind.usesSSHAuthentication ? "As Session" : "Default"
     }
 
     /// Digits only; an empty field means "the default", not port 0.
@@ -915,72 +659,6 @@ struct SessionSheet: View {
         )
     }
 
-    @ViewBuilder
-    private func jumpCredentials(index: Int, hop: Binding<JumpHost>) -> some View {
-        switch hop.wrappedValue.auth {
-        case .session:
-            EmptyView()
-
-        case .key:
-            HStack(alignment: .bottom, spacing: 8) {
-                FormField(label: "Key file") {
-                    SBTextField(text: hop.keyPath, placeholder: Session.defaultKeyPath,
-                                font: SBFont.mono(13))
-                }
-                Button("Choose…") {
-                    if let path = KeyFilePicker.choose(startingAt: hop.wrappedValue.keyPath) {
-                        hop.wrappedValue.keyPath = path
-                    }
-                }
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                  horizontalPadding: 14, filled: true))
-            }
-            .accessibilityLabel("Key file for jump host \(index + 1)")
-
-        case .password:
-            secretField(label: "Password", text: passwordBinding(for: hop.wrappedValue.id),
-                        placeholder: "Ask on connect",
-                        account: SSHLaunch.hopPasswordAccount(hop.wrappedValue.id))
-                .accessibilityLabel("Password for jump host \(index + 1)")
-        }
-    }
-
-    private var routeSummary: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Route")
-                .font(SBFont.ui(11.5))
-                .foregroundStyle(theme.textFaint.color)
-
-            FlowRow(spacing: 6, lineSpacing: 6) {
-                chip("this Mac", background: theme.elevated, foreground: theme.textSecondary)
-                ForEach(jumps) { jump in
-                    Text("→").foregroundStyle(theme.textMuted.color).font(SBFont.mono(12))
-                    chip(jump.hostPart, background: theme.elevated, foreground: theme.text)
-                }
-                Text("→").foregroundStyle(theme.textMuted.color).font(SBFont.mono(12))
-                let destination = kind == .s3 ? S3Options.endpoint(endpoint)?.host ?? endpoint : host
-                chip(destination.isEmpty ? "…" : destination,
-                     background: theme.accent, foreground: theme.accent, tinted: true)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(FieldBackground(theme: theme))
-    }
-
-    private func chip(_ text: String, background: RGB, foreground: RGB, tinted: Bool = false) -> some View {
-        Text(text)
-            .font(SBFont.mono(12))
-            .foregroundStyle(tinted ? theme.accentHover.color : foreground.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(tinted ? background.tileFill : background.color)
-            )
-    }
-
     /// Kept out of `jumps` on purpose — see `jumpPasswords`.
     private func passwordBinding(for id: UUID) -> Binding<String> {
         Binding(
@@ -989,32 +667,91 @@ struct SessionSheet: View {
         )
     }
 
-    // MARK: - Footer
+    // MARK: - In the sidebar
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            Button("Cancel") { close() }
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                  horizontalPadding: 16, fontSize: 13.5))
-            Spacer(minLength: 0)
-            Button("Save") { save(thenConnect: false) }
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36,
-                                                  horizontalPadding: 16, fontSize: 13.5, filled: true))
+    private var appearance: some View {
+        Section("In the Sidebar") {
+            FormRow(label: "Icon") { iconPicker }
+            // A colored group sets the color of every session in it. The
+            // session's own is kept, untouched, for when it moves out.
+            if hasGroupColor {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Circle().fill((tileColor ?? theme.textSecondary).color).frame(width: 12, height: 12)
+                        Text("\(groupName)’s").foregroundStyle(theme.textSecondary.color)
+                    }
+                } label: {
+                    CaptionedLabel("Color", "To give this session its own, move it out of the group.")
+                }
+            } else {
+                FormRow(label: "Color") { ColorSwatchRow(selection: $colorID, inherited: nil) }
+            }
+            Toggle("Pin to top", isOn: $pinToTop)
+        }
+    }
+
+    /// A plain `Grid`, not a `LazyVGrid`: in the form window the lazy grid kept
+    /// its height but never made its cells, and the icons were simply missing
+    /// (an image of the form rendered with `cacheDisplay` showed them, so only
+    /// the real window gave it away). Twelve icons gain nothing from laziness.
+    private var iconPicker: some View {
+        let icons = SessionIcon.allCases
+        let perRow = 6
+        return Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: icons.count, by: perRow)), id: \.self) { start in
+                GridRow {
+                    ForEach(icons[start..<min(start + perRow, icons.count)]) { iconButton($0) }
+                }
+            }
+        }
+    }
+
+    /// The chosen one is filled, as a connected machine's tile is.
+    private func iconButton(_ candidate: SessionIcon) -> some View {
+        let isOn = candidate == icon
+        let tint = tileColor ?? theme.textSecondary
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return Button { icon = candidate } label: {
+            Image(systemName: candidate.symbolName)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle((isOn ? tint.onTop : theme.textSecondary).color)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .background((isOn ? tint : theme.inset).color, in: shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(candidate.label)
+        .accessibilityLabel(candidate.label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    // MARK: - Buttons
+
+    /// Return connects a session that is new. One being edited it only saves:
+    /// reconnecting ends whatever is running in its tabs.
+    @ViewBuilder
+    private var actions: some View {
+        Spacer(minLength: 0)
+        Button("Cancel") { close() }
+            .keyboardShortcut(.cancelAction)
+        if isEditing {
+            Button(openTabs.isEmpty ? "Save & Connect" : "Save & Reconnect", action: requestReconnect)
                 .disabled(!isValid)
-            Button(isEditing ? "Save & reconnect" : "Save & connect", action: requestReconnect)
-                .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36,
-                                                horizontalPadding: 18, fontSize: 13.5))
+            Button("Save") { save(thenConnect: false) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
+        } else {
+            Button("Save") { save(thenConnect: false) }
+                .disabled(!isValid)
+            Button("Save & Connect", action: requestReconnect)
+                .keyboardShortcut(.defaultAction)
                 .disabled(!isValid)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 16)
-        .padding(.bottom, 22)
-        .overlay(alignment: .top) { Divider1(theme.border) }
     }
 
     private var isValid: Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmedName.isEmpty, trimmedName == editingSessionID || sessionStore.session(trimmedName) == nil else { return false }
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty, nameProblem == nil else { return false }
         if kind == .s3 {
             let saved = s3Identity.map(S3Options.secretAccount).map(storedAccounts.contains) ?? false
             return S3Options.endpoint(endpoint.trimmingCharacters(in: .whitespaces)) != nil &&

@@ -2,9 +2,13 @@ import SwiftUI
 
 /// The full set of semantic colors a screen can ask for.
 ///
-/// Graphite is written out literally, value for value, from the reference
-/// mockup — it is the default theme and the one fidelity is measured against.
-/// The others ship only the nine tokens the Appearance screen publishes
+/// Two kinds of theme are made of it. `Theme.system(dark:…)` is what the app
+/// itself is drawn in: macOS's own colors. The eight in `Theme.all` are the
+/// terminal's color schemes; they once painted the whole window, and still
+/// carry every token, because their selection, find and ANSI colors are mixed
+/// from them.
+///
+/// Graphite is written out literally; the other schemes ship only nine tokens
 /// (window, sidebar, terminal, text, muted, accent, green, blue, border), so
 /// they are expanded by `Theme.derived(...)`, whose ratios are calibrated so
 /// that feeding it Graphite's nine seeds reproduces Graphite's literal values.
@@ -20,14 +24,15 @@ struct Theme: Identifiable, Hashable, Sendable {
     let kind: Kind
 
     // Surfaces, from the back of the window forward.
-    let window: RGB          // the window body behind everything
-    let chrome: RGB          // toolbar and status bar
+    var window: RGB          // the window body behind everything
+    let chrome: RGB          // bars above and below a list
     let sidebar: RGB         // session tree column
     let terminal: RGB        // terminal canvas
     let field: RGB           // text inputs, recessed wells
     let inset: RGB           // quiet info panels inside a sheet
     let elevated: RGB        // popovers
     let selected: RGB        // selected row
+    let selectedInFocus: RGB // the same, in the list that has the keyboard
     let selectedStrong: RGB  // pressed / active segment
 
     // Separators, weakest to strongest.
@@ -36,15 +41,23 @@ struct Theme: Identifiable, Hashable, Sendable {
     let borderStronger: RGB
 
     // Text, brightest to faintest.
-    let text: RGB
-    let textSecondary: RGB
+    var text: RGB
+    var textSecondary: RGB
     let textMuted: RGB
     let textFaint: RGB
     let disabled: RGB
 
-    let accent: RGB
+    var accent: RGB
     let accentHover: RGB
     let onAccent: RGB
+    /// The accent as text: `accent` itself is for fills and strokes.
+    var accentText: RGB
+
+    // What went wrong, what to watch, what is running — as text and symbols
+    // outside the terminal, never as the only sign of it.
+    var danger: RGB
+    var warning: RGB
+    var success: RGB
 
     // Terminal transcript colors.
     let ansiText: RGB
@@ -53,6 +66,10 @@ struct Theme: Identifiable, Hashable, Sendable {
     let ansiYellow: RGB
     let ansiRed: RGB
     let ansiDim: RGB
+
+    /// What words are held to against everything they lie on: 4.5:1, or 7:1
+    /// with Increase Contrast.
+    var minimumContrast = GroupColor.minimumContrast
 
     var isDark: Bool { kind == .dark }
 
@@ -112,6 +129,7 @@ extension Theme {
             inset: sidebar.mix(window, 0.45),
             elevated: elevated,
             selected: sidebar.mix(border, 0.95),
+            selectedInFocus: accent,
             selectedStrong: sidebar.mix(border, 1.25),
             border: border,
             borderStrong: sidebar.mix(border, 1.6),
@@ -124,6 +142,10 @@ extension Theme {
             accent: accent,
             accentHover: accent.mix(text, 0.35),
             onAccent: accent.luminance > 0.5 ? terminal : RGB(0xFFFFFF),
+            accentText: accent,
+            danger: RGB(r),
+            warning: RGB(y),
+            success: RGB(g),
             ansiText: text.mix(muted, 0.08),
             ansiGreen: RGB(g),
             ansiBlue: RGB(b),

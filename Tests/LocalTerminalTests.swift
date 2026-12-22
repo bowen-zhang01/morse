@@ -24,6 +24,8 @@ struct LocalTerminalTests {
         tab.startLocalShell()
         #expect(await run("echo $((6 * 7)); sleep 300", in: tab, until: "42"))
         let shell = tab.terminalView.process.shellPid
+        // The answer is on screen a moment before `sleep` is in front.
+        await wait(upTo: 10) { ![-1, 0, shell].contains(tcgetpgrp(tab.terminalView.process.childfd)) }
         let foreground = tcgetpgrp(tab.terminalView.process.childfd)
         #expect(foreground > 0 && foreground != shell, "sleep should be in front")
 
@@ -125,22 +127,22 @@ struct LocalTerminalTests {
         #expect(FileManager.default.contents(atPath: folder.appendingPathComponent("inner/note.txt").path) == Data("hello".utf8))
     }
 
-    /// Opening one turns the sidebar to its files, as a server's login does.
+    /// Opening one turns the inspector to its files, as a server's login does.
     @Test func openingALocalTabShowsItsFiles() async throws {
         let tabs = ConnectionStore()
         defer { tabs.closeAll() }
         let app = AppState(defaults: UserDefaults(suiteName: "local-files-\(UUID())")!)
         tabs.onLogin = { connection in Task { await app.showFiles(afterLoginOf: connection, in: tabs) } }
-        #expect(app.sidebarTab == .sessions)
+        #expect(app.inspectorTab == .status)
         tabs.openLocalTerminal()
         // Alone this takes a tenth of a second. In the full suite it waited
         // past 15 s while sftp blocked Swift's shared threads, which
         // `BlockingWork` ended; it still waits past 5 s now and then, behind
         // something else running in parallel that was not found.
-        await wait(upTo: 15) { app.sidebarTab == .files }
+        await wait(upTo: 15) { app.inspectorTab == .files }
         let browser = tabs.active?.fileBrowser
         var diagnosis = ""
-        if app.sidebarTab != .files {
+        if app.inspectorTab != .files {
             // Should it hang again: which part is slow — a hop to GCD, to
             // Swift's pool, the listing itself, or asking for the folder.
             var start = Date()
@@ -156,7 +158,7 @@ struct LocalTerminalTests {
             let directory = await tabs.active?.files?.terminalDirectory()
             diagnosis += "terminalDirectory \(Date().timeIntervalSince(start))s = \(directory ?? "nil")"
         }
-        #expect(app.sidebarTab == .files, "path \(browser?.path ?? "-"), problem \(browser?.problem ?? "-"), loading \(browser?.isLoading ?? false); \(diagnosis)")
+        #expect(app.inspectorTab == .files, "path \(browser?.path ?? "-"), problem \(browser?.problem ?? "-"), loading \(browser?.isLoading ?? false); \(diagnosis)")
         #expect(browser?.path == NSHomeDirectory())
     }
 

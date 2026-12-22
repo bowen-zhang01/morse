@@ -5,6 +5,7 @@ import SwiftUI
 /// Temporary VNC tabs cannot save an SSH association; suggest exact host
 /// matches and keep every saved SSH setting reachable by search.
 struct LinuxFileSSHPicker: View {
+    @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(SessionStore.self) private var sessionStore
     @State private var query = ""
@@ -32,14 +33,14 @@ struct LinuxFileSSHPicker: View {
             Text("Linux File Clipboard")
                 .font(.title2.weight(.semibold))
             Text("Choose SSH access for this temporary VNC tab, using the desktop user. Save a VNC session to keep this setting for later tabs.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("Search SSH sessions by name or address", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
             Text(query.isEmpty ? "Same host" : "Search results")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary.color)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -56,7 +57,7 @@ struct LinuxFileSSHPicker: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ssh.id).fontWeight(.medium)
-                                Text(ssh.subtitle).font(.caption).foregroundStyle(.secondary)
+                                Text(ssh.subtitle).font(.caption).foregroundStyle(theme.textSecondary.color)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
@@ -69,7 +70,7 @@ struct LinuxFileSSHPicker: View {
                         Text(query.isEmpty
                              ? "No SSH session uses this host. Search above to choose another address."
                              : "No SSH sessions found.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textSecondary.color)
                             .padding(10)
                     }
                 }

@@ -7,11 +7,9 @@
 <p align="center">
   <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.18.0-2F6FB5" alt="Version 0.18.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
-  <a href="https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution"><img src="https://img.shields.io/badge/Apple-Notarized-3DA639?logo=apple&logoColor=white" alt="Notarized by Apple"></a>
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3DA639" alt="License: GPL-3.0-or-later"></a>
-  <a href="https://github.com/pkhorenyan/homebrew-tap"><img src="https://img.shields.io/badge/brew-pkhorenyan%2Ftap-FBB040?logo=homebrew&logoColor=white" alt="Homebrew: pkhorenyan/tap"></a>
 </p>
 
 <p align="center">
@@ -22,35 +20,50 @@
   from MobaXterm who wants the same way of working, as a real Mac app.
 </p>
 
-![Termstead with a live session](docs/images/main-window.png)
+> [!NOTE]
+> This is a modified version of
+> [Termstead](https://github.com/pkhorenyan/termstead) by Pavel Khorenyan,
+> taken from 0.18.0 in December 2026. Its interface is laid out anew after
+> Apple's Human Interface Guidelines; [CHANGELOG.md](CHANGELOG.md) lists what
+> changed. There are no downloads of it: [build it](#build-from-source).
+
+![Termstead with four servers open and the inspector beside them](docs/images/main-window.png)
 
 ## Features
 
 - **Sessions in a tree.** Groups and subgroups, colors that the sessions inside
   take on, an icon per session, pinned favorites at the top, search, drag and
   drop to reorder — and the keyboard, as in Finder: arrows to move, Return to
-  connect.
+  connect. A machine's tile is filled while it is connected and an outline
+  while it is not, wherever it appears.
+- **An inspector for the machine in front** (⌥⌘I). Its state, CPU, memory, disk
+  and network stay in sight beside the terminal; below them are its status in
+  full, its files and your snippets.
 - **Tabs you can arrange.** Each carries its session's icon in its group's
   color; drag tabs into any order, step through them with ⇧⌘[ and ⇧⌘], and
   right-click one to reconnect, duplicate or close the rest. When there are
   more than fit, the strip scrolls with the mouse wheel — and if you like,
   the tabs open at quit connect again the next time Termstead starts.
+- **Closed is disconnected.** Closing a tab ends its ssh at once, and with it
+  the way through its jump hosts. Closing the window quits Termstead, which ends
+  everything: other workspaces' tabs and port forwarding too. It asks first
+  while something is connected.
 - **Split the window.** Two panes side by side or stacked, or four, from the
-  buttons beside the gear. Each pane has its own tabs; drag a tab onto
+  toolbar. Each pane has its own tabs; drag a tab onto
   another pane's strip to move it there. Broadcast input types into every
-  visible pane at once — a yellow line marks each pane that takes it, and
+  visible pane at once — an orange line marks each pane that takes it, and
   any pane can be left out.
-- **Workspaces.** Save the current tabs, pane layout, sidebar and file folders
-  from File → Workspaces. Switch between named workspaces using the title bar
+- **Workspaces.** Save the current tabs, pane layout, side columns and file
+  folders from File → Workspaces. Switch between named workspaces in the toolbar
   while established connections stay live in the background. Update a saved
   workspace when its layout changes. With tab reopening enabled, the last
   active workspace returns at launch.
-- **Your Mac's own terminal, in a tab** (⌥⌘T, or the terminal button beside
-  the tab strip's +): your shell, at home, beside the servers — in any pane,
-  part of broadcast input like the rest, with this Mac's files in the SFTP
-  tab, following its `cd`.
-- **Snippets.** Commands you type often, kept in a Snippets tab beside
-  Sessions and SFTP and sent with a double-click or ⌃⌥1–⌃⌥9 to the tab in
+- **Your Mac's own terminal, in a tab** (⌥⌘T, or the + at the end of the tab
+  strip): your shell, at home, beside the servers — in any pane,
+  part of broadcast input like the rest, with this Mac's files in the
+  inspector, following its `cd`.
+- **Snippets.** Commands you type often, kept in the inspector and sent with a
+  double-click or ⌃⌥1–⌃⌥9 to the tab in
   front — or to every pane with broadcast input. A snippet can stop short
   of Return, to finish the command by hand.
 - **Terminal session logs.** An SSH, Telnet or local terminal's output to a
@@ -97,22 +110,23 @@
   To upload or download files on a VNC computer, enable **SSH file transfer
   (SFTP)** inside that VNC session's settings and enter its SSH host, port,
   user and key or password there. An existing saved SSH session is not required.
-  The SFTP sidebar then browses that computer's files without opening an SSH
-  terminal tab. Paste files from Finder into the sidebar or use
+  The inspector then browses that computer's files without opening an SSH
+  terminal tab. Paste files from Finder into it or use
   **Copy for Finder** (⌥⌘C) for the other direction. Drag and drop and
   Upload/Download also work.
   VNC and SSH authenticate separately; the remote desktop's own clipboard
   continues to handle text.
 - **Port forwarding.** Local, remote and SOCKS tunnels through every jump
   host on the way, started from a session's context menu on a connection of
-  their own, with no terminal. Stop or start each one from the status bar.
-- **Server load at a glance.** The status bar shows the CPU, memory, disk and
+  their own, with no terminal. Stop or start each one from the inspector.
+- **Server load at a glance.** The inspector shows the CPU, memory, disk and
   network of the Linux server in front, read over the connection already open.
-  Click the metrics for details, or enable hover previews in Settings → General.
+  Its Status page adds the last minute as charts, every disk, the network
+  interfaces and the busiest processes.
 - **Passwords and key passphrases in the Keychain**, entered for you when ssh
   asks — and only for the host they were saved for.
 - **Standalone SFTP sessions.** Choose SFTP when setting up a session. Your
-  Mac's files open in the sidebar on the side selected in Settings, and the
+  Mac's files open in the inspector, and the
   server's files open in the connected tab. Drag files and folders between
   the panels to copy them. The transfer queue shows progress, supports
   cancellation and retry, and stays visible
@@ -138,7 +152,7 @@
   or copy an S3 URI. Double-click an object to open a working copy in its
   Mac app. When you save, choose **Replace** in the S3 panel to upload the
   changes or **Keep Local** to keep them on your Mac. Termstead checks the
-  object's ETag before replacing it. Use the arrow to download to the Local
+  object's ETag before replacing it. Use the arrow to download to the Mac's
   panel or **Download to Downloads** to save directly to Downloads.
   For private endpoints, add **Jump hosts** in the S3 session. Use the
   endpoint name as seen from the last SSH host. Termstead keeps the
@@ -211,10 +225,10 @@
   restart on retry. Completed S3 objects may remain after a folder transfer
   stops. To paste into Finder, hold Option in the menu and choose
   **Copy for Finder** (⌥⌘C). This downloads a local copy immediately.
-- **SFTP beside the terminal and VNC desktop.** The SFTP tab reuses an SSH
-  terminal's connection. A VNC tab opens its configured SSH file connection in
-  the background, with separate credentials. When enabled, the sidebar opens on
-  files after SSH login. It can follow the terminal's current folder, including
+- **SFTP beside the terminal and VNC desktop.** The inspector's Files page reuses
+  an SSH terminal's connection. A VNC tab opens its configured SSH file
+  connection in the background, with separate credentials. When enabled, the
+  inspector turns to the files after SSH login. It can follow the terminal's current folder, including
   in a local shell. Drag files in to upload and out to download, or copy and
   paste files with Finder.
 - **Edit SFTP files in Mac apps.** Termstead uploads each save and retries
@@ -234,10 +248,10 @@
 - **Keyword highlighting** of errors, warnings, IP addresses and URLs in output
   the server did not color itself — or, for network gear, interface names,
   up/down and MAC addresses too.
-- **Eight themes** — Graphite, Midnight, Ember, High contrast, Nord,
-  Synthwave, Daylight, Sepia —
-  following macOS light and dark mode if you like, any monospaced font,
-  with or without its ligatures, copy on select, Option as Meta. Prompt
+- **Light and dark, as macOS is** — or always one of them — with your accent
+  color. The terminal has eight color schemes of its own, one for each mode:
+  Graphite, Midnight, Ember, High contrast, Nord, Synthwave, Daylight, Sepia.
+  Any monospaced font, with or without its ligatures, copy on select, Option as Meta. Prompt
   icons (powerlevel10k, oh-my-zsh, Starship) show with no Nerd Font to
   install.
 - **It is the real OpenSSH.** Each tab runs the system `ssh`, so your agent,
@@ -246,31 +260,21 @@
 
 ![Four servers in four panes, with broadcast input on](docs/images/panes.png)
 
-![A remote desktop in a tab, reached through a jump host, next to ssh sessions](docs/images/rdp.png)
+![A server's files in the inspector, over the connection of its terminal](docs/images/sftp.png)
 
 <p align="center">
-  <img src="docs/images/sftp.png" alt="Standalone SFTP with Mac files on the left and server files in the connected tab" width="56%">
-  <img src="docs/images/session-settings.png" alt="Session settings with S3 selected, including anonymous access and custom endpoints" width="42%">
+  <img src="docs/images/session-settings.png" alt="The settings of an SSH session" width="60%">
 </p>
 
 ## Install
 
 Termstead needs **macOS 14 Sonoma or later**, on Apple silicon or Intel.
+This version comes as source only: see [Build from source](#build-from-source).
+The Homebrew cask and the downloads of the
+[original](https://github.com/pkhorenyan/termstead) install the original.
 
-**Homebrew:**
-
-```sh
-brew install --cask pkhorenyan/tap/termstead
-```
-
-**Or download** the latest `Termstead.dmg` from
-[Releases](https://github.com/pkhorenyan/termstead/releases/latest), open it and
-drag Termstead to Applications. The release is signed with Developer ID and
-notarized by Apple.
-
-Termstead keeps itself up to date: it looks for a new version once a day, and
-**Termstead ▸ Check for Updates…** does it on demand. Every update is verified
-against the project's signing key before it is installed.
+It does not look for updates by itself: the original's feed would replace it
+with the original. New versions of that come in by merging its `main`.
 
 ## Security and privacy
 
@@ -301,7 +305,7 @@ against the project's signing key before it is installed.
   independent send and receive controls. Text synchronization requires
   keyboard focus and supports Unicode with macOS Screen Sharing.
   Optional SSH/SFTP file access lets a VNC tab browse and transfer files in
-  the sidebar. SSH credentials are
+  the inspector. SSH credentials are
   separate from VNC credentials; file copies stage locally until the app quits.
   Edit commands use Command on a remote Mac and Control
   on Windows/Linux; Termstead shortcuts stay local. Fast reduces colors;
@@ -319,15 +323,16 @@ against the project's signing key before it is installed.
 | New session / New group | ⌘N / ⇧⌘N |
 | Connect to the selected session | ⌘O |
 | Session settings | ⌘I |
-| Quick connect by address | ⌘K |
+| Connect to an address | ⌘K |
 | New tab / Close tab | ⌘T / ⌘W |
 | New local terminal | ⌥⌘T |
 | Send snippet 1–9 | ⌃⌥1 – ⌃⌥9 |
 | Previous / next tab | ⇧⌘[ / ⇧⌘] |
 | Split vertically / horizontally | ⌘D / ⇧⌘D |
 | Previous / next pane | ⌘[ / ⌘] |
-| Broadcast input to the visible panes | ⌥⌘I |
+| Broadcast input to the visible panes | ⇧⌘I |
 | Hide / show the sidebar | ⌘B |
+| Hide / show the inspector | ⌥⌘I |
 | Find / Next / Previous | ⌘F / ⌘G / ⇧⌘G |
 | Text size in the tab — or a remote desktop's zoom: bigger / smaller / default | ⌘+ / ⌘− / ⌘0 |
 | Settings | ⌘, |
@@ -351,10 +356,27 @@ and Return is enough to connect.
 
 ## Build from source
 
+The engines for remote desktops need two libraries, built once. Both ways below
+use them; without them the first builds an app with no RDP and no VNC.
+
 ```sh
-brew install xcodegen cmake ninja
-scripts/build-rdp-deps.sh   # FreeRDP and OpenSSL for the RDP engine, once
-scripts/build-vnc-deps.sh   # LibVNCClient for the VNC engine, once
+brew install cmake ninja
+scripts/build-rdp-deps.sh   # FreeRDP and OpenSSL for the RDP engine
+scripts/build-vnc-deps.sh   # LibVNCClient for the VNC engine
+```
+
+**With the Command Line Tools alone** (`xcode-select --install`), for the Mac
+it is built on:
+
+```sh
+scripts/build-local.sh release
+open build/Termstead.app
+```
+
+**With Xcode**, for Apple silicon and Intel:
+
+```sh
+brew install xcodegen
 xcodegen generate
 xcodebuild -project Termstead.xcodeproj -scheme Termstead -configuration Release \
   -derivedDataPath build build
@@ -379,14 +401,13 @@ this app.
 
 It includes [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de
 Icaza (MIT), vendored with small patches,
-[Sparkle](https://sparkle-project.org) for updates (MIT),
+[Sparkle](https://sparkle-project.org) for updates (MIT; idle in this version),
 [FreeRDP](https://www.freerdp.com) for RDP,
 [LibVNCClient](https://libvnc.github.io/) for VNC (GPL-2.0-or-later), and
 [OpenSSL](https://www.openssl.org) for cryptography (FreeRDP and OpenSSL are
 both Apache-2.0; FreeRDP is
-built with small patches, in `scripts/rdp-patches`), and the typefaces
-[JetBrains Mono](https://www.jetbrains.com/lp/mono/) and
-[IBM Plex Sans](https://www.ibm.com/plex/), both under the SIL Open Font
+built with small patches, in `scripts/rdp-patches`), and the typeface
+[JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font
 License 1.1, with the icons of
 [Nerd Fonts](https://www.nerdfonts.com)' Symbols Nerd Font (MIT, its icons
 from projects under MIT, CC BY 4.0, Apache-2.0 and OFL). Their license

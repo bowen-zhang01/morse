@@ -100,7 +100,7 @@ struct HighlightPaintingTests {
 @MainActor
 struct QuickConnectRouteTests {
     @Test func theFormHasItsOwnWindowTitle() {
-        #expect(AppState.Route.quickConnect.formTitle == "Quick connect")
+        #expect(AppState.Route.quickConnect.formTitle == "Connect to Address")
         #expect(AppState.Route.quickConnect.id == "quickConnect")
     }
 }

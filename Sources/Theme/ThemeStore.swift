@@ -1,14 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// Holds the appearance preferences and resolves them into the one `Theme`
-/// every view reads. Persisted in `UserDefaults`.
+/// Holds the preferences, and resolves the ones about looks into the two themes
+/// the app is drawn with: `current` for everything around the terminal,
+/// `scheme` for the terminal itself. Persisted in `UserDefaults`.
 @MainActor
 @Observable
 final class ThemeStore {
     private enum Key {
-        static let theme = "appearance.theme"
-        static let followSystem = "appearance.followSystem"
+        static let mode = "appearance.mode"
+        static let lightScheme = "appearance.scheme.light"
+        static let darkScheme = "appearance.scheme.dark"
+        /// What earlier versions kept: one theme for window and terminal, and
+        /// whether to leave it for a light one when macOS is light. Read once,
+        /// to carry the choice over; never written.
+        static let oldTheme = "appearance.theme"
+        static let oldFollowSystem = "appearance.followSystem"
         static let fontSize = "appearance.terminalFontSize"
         static let fontFamily = "appearance.terminalFontFamily"
         static let ligatures = "appearance.fontLigatures"
@@ -23,22 +30,18 @@ final class ThemeStore {
         static let confirmClosingConnection = "terminal.confirmClosingConnection"
         static let highlighting = "terminal.highlighting"
         static let scrollback = "terminal.scrollback"
-        static let sidebarSide = "window.sidebarSide"
         static let showFilesAfterLogin = "files.showAfterLogin"
         static let reopenTabs = "window.reopenTabs"
-        static let showLoadOnHover = "window.showLoadOnHover"
         static let showServerLoad = "window.showServerLoad"
         static let reconnect = "terminal.reconnect"
         static let logFolder = "terminal.logFolder"
     }
 
-    /// Which edge of the window the sidebar (Sessions and SFTP) sits on.
-    enum SidebarSide: String, CaseIterable, Identifiable, Sendable {
-        case left, right
+    /// Light, dark, or whichever macOS is in.
+    enum Mode: String, CaseIterable, Identifiable, Sendable {
+        case system, light, dark
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
-        var towardSidebarArrow: String { self == .left ? "arrow.left" : "arrow.right" }
-        var towardWorkspaceArrow: String { self == .left ? "arrow.right" : "arrow.left" }
     }
 
     /// What the terminal bell (BEL) does — a shell rings it for a Tab with
@@ -67,14 +70,18 @@ final class ThemeStore {
     /// the moment — a shared screen, a dense log — not the everyday size.
     static let zoomRange = 8...36
 
-    /// The theme the user picked on the Appearance screen. When `followSystem`
-    /// is on this is still what a dark system resolves to.
-    var selectedID: String {
-        didSet { UserDefaults.standard.set(selectedID, forKey: Key.theme) }
+    var mode: Mode {
+        didSet { UserDefaults.standard.set(mode.rawValue, forKey: Key.mode) }
     }
 
-    var followSystem: Bool {
-        didSet { UserDefaults.standard.set(followSystem, forKey: Key.followSystem) }
+    /// The terminal's color scheme while the app is light, and while it is
+    /// dark. Any scheme can take either place: a dark terminal in a light
+    /// window is what Terminal's own users often have.
+    private(set) var lightSchemeID: String {
+        didSet { UserDefaults.standard.set(lightSchemeID, forKey: Key.lightScheme) }
+    }
+    private(set) var darkSchemeID: String {
+        didSet { UserDefaults.standard.set(darkSchemeID, forKey: Key.darkScheme) }
     }
 
     var terminalFontSize: Int {
@@ -146,12 +153,8 @@ final class ThemeStore {
     }
     static let scrollbackChoices = [1_000, 10_000, 50_000, 100_000]
 
-    var sidebarSide: SidebarSide {
-        didSet { UserDefaults.standard.set(sidebarSide.rawValue, forKey: Key.sidebarSide) }
-    }
-
-    /// The sidebar turns to SFTP once a new connection has logged in, as
-    /// MobaXterm's does. On unless turned off.
+    /// The inspector turns to the server's files once a new connection has
+    /// logged in, as MobaXterm's sidebar does. On unless turned off.
     var showFilesAfterLogin: Bool {
         didSet { UserDefaults.standard.set(showFilesAfterLogin, forKey: Key.showFilesAfterLogin) }
     }
@@ -182,11 +185,7 @@ final class ThemeStore {
         didSet { UserDefaults.standard.set(reopenTabsAtLaunch, forKey: Key.reopenTabs) }
     }
 
-    var showLoadOnHover: Bool {
-        didSet { UserDefaults.standard.set(showLoadOnHover, forKey: Key.showLoadOnHover) }
-    }
-
-    /// The status bar shows the CPU, memory, disk and network of the server
+    /// The inspector shows the CPU, memory, disk and network of the server
     /// in front (`ServerLoadWatch`). On unless turned off.
     var showServerLoad: Bool {
         didSet { UserDefaults.standard.set(showServerLoad, forKey: Key.showServerLoad) }
@@ -201,20 +200,32 @@ final class ThemeStore {
         didSet { UserDefaults.standard.set(confirmClosingConnection, forKey: Key.confirmClosingConnection) }
     }
 
-    /// Mirrors `NSApp.effectiveAppearance`; kept as stored state so that views
-    /// re-render when the user flips macOS between light and dark.
+    /// Stored so that views redraw when macOS turns light or dark, when the
+    /// accent color changes, and when Increase Contrast is switched.
     private(set) var systemIsDark: Bool
+    private(set) var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    private var systemColorChanges = 0
+    /// `current` is read by the root of every window on each update, and
+    /// building it resolves some twenty colors.
+    @ObservationIgnored private var builtTheme: (key: [String], theme: Theme)?
 
     /// Written once in `init` and read once in `deinit`, which is nonisolated.
     @ObservationIgnored
-    nonisolated(unsafe) private var appearanceObservation: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var observations: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
-    /// A new user gets Graphite, dark, whatever macOS is set to: following the
-    /// system is a choice in Settings, not the default.
+    /// A new user gets what macOS is set to, and so does someone who had asked
+    /// earlier versions to follow it. Someone who had picked one theme for good
+    /// keeps its colors in the terminal and its light or dark around it.
     init(defaults: UserDefaults = .standard) {
         transferNotifications = defaults.string(forKey: TransferNotifications.preferenceKey).flatMap(TransferNotifications.Mode.init) ?? .errors
-        selectedID = defaults.string(forKey: Key.theme) ?? Theme.graphite.id
-        followSystem = Self.bool(defaults, Key.followSystem, default: false)
+        let oldTheme = defaults.string(forKey: Key.oldTheme).map(Theme.named)
+        let followed = Self.bool(defaults, Key.oldFollowSystem, default: oldTheme == nil)
+        mode = defaults.string(forKey: Key.mode).flatMap(Mode.init)
+            ?? (followed ? .system : oldTheme?.isDark == false ? .light : .dark)
+        lightSchemeID = defaults.string(forKey: Key.lightScheme)
+            ?? (oldTheme?.isDark == false ? oldTheme : nil)?.id ?? Theme.defaultScheme(dark: false).id
+        darkSchemeID = defaults.string(forKey: Key.darkScheme)
+            ?? (oldTheme?.isDark == true ? oldTheme : nil)?.id ?? Theme.defaultScheme(dark: true).id
         let storedSize = defaults.integer(forKey: Key.fontSize)
         terminalFontSize = Self.fontSizeRange.contains(storedSize) ? storedSize : 13
         let storedFamily = defaults.string(forKey: Key.fontFamily) ?? Self.bundledFontFamily
@@ -232,70 +243,72 @@ final class ThemeStore {
         highlighting = defaults.string(forKey: Key.highlighting).flatMap(KeywordHighlighter.Mode.init) ?? .standard
         let storedScrollback = defaults.integer(forKey: Key.scrollback)
         scrollbackLines = Self.scrollbackChoices.contains(storedScrollback) ? storedScrollback : 10_000
-        sidebarSide = defaults.string(forKey: Key.sidebarSide).flatMap(SidebarSide.init) ?? .left
         showFilesAfterLogin = Self.bool(defaults, Key.showFilesAfterLogin, default: true)
         reopenTabsAtLaunch = Self.bool(defaults, Key.reopenTabs, default: false)
-        showLoadOnHover = Self.bool(defaults, Key.showLoadOnHover, default: false)
         showServerLoad = Self.bool(defaults, Key.showServerLoad, default: true)
         reconnectAutomatically = Self.bool(defaults, Key.reconnect, default: true)
         logFolderPath = defaults.string(forKey: Key.logFolder) ?? Self.defaultLogFolderPath
         fontLigatures = Self.bool(defaults, Key.ligatures, default: false)
         systemIsDark = Self.readSystemIsDark()
 
-        appearanceObservation = DistributedNotificationCenter.default.addObserver(
-            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.systemIsDark = Self.readSystemIsDark()
-            }
+        observe(DistributedNotificationCenter.default(), "AppleInterfaceThemeChangedNotification") {
+            $0.systemIsDark = Self.readSystemIsDark()
         }
+        observe(.default, NSColor.systemColorsDidChangeNotification.rawValue) {
+            $0.systemColorChanges += 1
+        }
+        observe(NSWorkspace.shared.notificationCenter,
+                NSWorkspace.accessibilityDisplayOptionsDidChangeNotification.rawValue) {
+            $0.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        }
+    }
+
+    private func observe(_ center: NotificationCenter, _ name: String,
+                         _ change: @escaping @MainActor (ThemeStore) -> Void) {
+        let token = center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { change(self) } }
+        }
+        observations.append((center, token))
     }
 
     deinit {
-        if let appearanceObservation {
-            DistributedNotificationCenter.default.removeObserver(appearanceObservation)
-        }
+        for (center, token) in observations { center.removeObserver(token) }
     }
 
-    /// Asks macOS, not AppKit. The app overrides `NSApp.appearance` so that its
-    /// sheets and popovers follow the theme, which means `effectiveAppearance`
-    /// would only hand back the theme it was just told about — and "follow the
-    /// system" would latch on whatever it started as.
+    /// Asks macOS, not AppKit. The app sets `NSApp.appearance` so that its
+    /// panels and popovers are light or dark with it, which means
+    /// `effectiveAppearance` would only hand back what it was just told — and
+    /// "System" would latch on whatever it started as.
     private static func readSystemIsDark() -> Bool {
         UserDefaults.standard.string(forKey: "AppleInterfaceStyle")?
             .lowercased().hasPrefix("dark") ?? false
     }
 
-    /// The theme the user selected, regardless of the system.
-    var selected: Theme { .named(selectedID) }
+    var isDark: Bool {
+        switch mode {
+        case .system: systemIsDark
+        case .light: false
+        case .dark: true
+        }
+    }
 
-    /// What the app actually paints with.
+    /// The terminal's colors.
+    var scheme: Theme { scheme(dark: isDark) }
+
+    func scheme(dark: Bool) -> Theme { .named(dark ? darkSchemeID : lightSchemeID) }
+
+    func setScheme(_ scheme: Theme, dark: Bool) {
+        if dark { darkSchemeID = scheme.id } else { lightSchemeID = scheme.id }
+    }
+
+    /// The colors of everything around the terminal.
     var current: Theme {
-        guard followSystem else { return selected }
-        if systemIsDark {
-            // A light pick can't stand in for dark mode; fall back to the default.
-            return selected.isDark ? selected : .graphite
-        }
-        return selected.kind == .light ? selected : .systemLight
-    }
-
-    /// The sentence under the "Follow macOS light / dark mode" checkbox.
-    var systemNote: String {
-        let picked = selected
-        if followSystem {
-            let dark = picked.isDark ? picked.name : Theme.graphite.name
-            return "Uses \(Theme.systemLight.name) when macOS is light and \(dark) when it is dark."
-        }
-        return "Always uses \(picked.name), whatever macOS is set to."
-    }
-
-    func select(_ theme: Theme) { selectedID = theme.id }
-
-    func nudgeFontSize(by delta: Int) {
-        terminalFontSize = min(Self.fontSizeRange.upperBound,
-                               max(Self.fontSizeRange.lowerBound, terminalFontSize + delta))
+        let scheme = scheme
+        let key = [scheme.id, "\(isDark)", "\(increaseContrast)", "\(systemColorChanges)"]
+        if let builtTheme, builtTheme.key == key { return builtTheme.theme }
+        let made = Theme.system(dark: isDark, increaseContrast: increaseContrast, scheme: scheme)
+        builtTheme = (key, made)
+        return made
     }
 
     /// A tab's size after ⌘+ / ⌘−, from its own size (`nil`: the Settings
@@ -307,11 +320,6 @@ final class ThemeStore {
         return zoomed == terminalFontSize ? nil : zoomed
     }
 
-    /// Row height the transcript uses. The mockup pairs a 13pt glyph with a
-    /// 20pt line box; that ratio is kept as the size changes.
-    var terminalLineHeight: CGFloat {
-        (CGFloat(terminalFontSize) * 20 / 13).rounded()
-    }
 }
 
 private struct ThemeKey: EnvironmentKey {
@@ -407,16 +415,18 @@ extension ThemeStore {
                     guard let face = manager.availableMembers(ofFontFamily: family)?.first,
                           let name = face.first as? String,
                           let font = NSFont(name: name, size: 12) else { return false }
-                    return canSetText(font) && (font.isFixedPitch || hasEvenLetters(font))
+                    return canSetText(font) && hasEvenLetters(font)
                 }
         )
         return [bundledFontFamily, systemFontFamily]
             + installed.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// A Nerd Font's plain variant (not "Mono") keeps its icons double
-    /// width, so the font is not flagged fixed-pitch — yet its letters are,
-    /// and it is what people install for a prompt.
+    /// Measured, as the font's own fixed-pitch flag is wrong both ways. A Nerd
+    /// Font's plain variant (not "Mono") keeps its icons double width and is
+    /// not flagged, yet its letters are even, and it is what people install for
+    /// a prompt. A Chinese font such as Lantinghei TC is flagged for its even
+    /// characters, while its Latin letters are proportional.
     private static func hasEvenLetters(_ font: NSFont) -> Bool {
         let widths = ["i", "W", "m", "0", "."].map {
             ($0 as NSString).size(withAttributes: [.font: font]).width
@@ -429,78 +439,5 @@ extension ThemeStore {
     private static func canSetText(_ font: NSFont) -> Bool {
         let needed = CharacterSet(charactersIn: "AZaz09$~/")
         return needed.isSubset(of: font.coveredCharacterSet)
-    }
-}
-
-extension ThemeStore {
-    /// Everything the Appearance window can change, so Cancel can put it back.
-    struct Snapshot: Equatable {
-        var selectedID: String
-        var followSystem: Bool
-        var terminalFontSize: Int
-        var terminalFontFamily: String
-        var copyOnSelect: Bool
-        var cursorShape: CursorShape
-        var cursorBlinks: Bool
-        var rightClickPastes: Bool
-        var scrollWithArrowKeys: Bool
-        var confirmMultilinePaste: Bool
-        var bell: BellMode
-        var optionAsMeta: Bool
-        var confirmClosingConnection: Bool
-        var highlighting: KeywordHighlighter.Mode
-        var scrollbackLines: Int
-        var sidebarSide: SidebarSide
-        var showFilesAfterLogin: Bool
-        var reopenTabsAtLaunch: Bool
-        var showServerLoad: Bool
-        var showLoadOnHover: Bool
-        var fontLigatures: Bool
-        var reconnectAutomatically: Bool
-        var logFolderPath: String
-        var transferNotifications: TransferNotifications.Mode
-    }
-
-    var snapshot: Snapshot {
-        Snapshot(selectedID: selectedID, followSystem: followSystem,
-                 terminalFontSize: terminalFontSize, terminalFontFamily: terminalFontFamily,
-                 copyOnSelect: copyOnSelect, cursorShape: cursorShape, cursorBlinks: cursorBlinks,
-                 rightClickPastes: rightClickPastes, scrollWithArrowKeys: scrollWithArrowKeys,
-                 confirmMultilinePaste: confirmMultilinePaste,
-                 bell: bell, optionAsMeta: optionAsMeta,
-                 confirmClosingConnection: confirmClosingConnection, highlighting: highlighting,
-                 scrollbackLines: scrollbackLines, sidebarSide: sidebarSide,
-                 showFilesAfterLogin: showFilesAfterLogin, reopenTabsAtLaunch: reopenTabsAtLaunch,
-                 showServerLoad: showServerLoad, showLoadOnHover: showLoadOnHover,
-                 fontLigatures: fontLigatures,
-                 reconnectAutomatically: reconnectAutomatically, logFolderPath: logFolderPath,
-                 transferNotifications: transferNotifications)
-    }
-
-    func restore(_ snapshot: Snapshot) {
-        selectedID = snapshot.selectedID
-        followSystem = snapshot.followSystem
-        terminalFontSize = snapshot.terminalFontSize
-        terminalFontFamily = snapshot.terminalFontFamily
-        copyOnSelect = snapshot.copyOnSelect
-        cursorShape = snapshot.cursorShape
-        cursorBlinks = snapshot.cursorBlinks
-        rightClickPastes = snapshot.rightClickPastes
-        scrollWithArrowKeys = snapshot.scrollWithArrowKeys
-        confirmMultilinePaste = snapshot.confirmMultilinePaste
-        bell = snapshot.bell
-        optionAsMeta = snapshot.optionAsMeta
-        confirmClosingConnection = snapshot.confirmClosingConnection
-        highlighting = snapshot.highlighting
-        scrollbackLines = snapshot.scrollbackLines
-        sidebarSide = snapshot.sidebarSide
-        showFilesAfterLogin = snapshot.showFilesAfterLogin
-        reopenTabsAtLaunch = snapshot.reopenTabsAtLaunch
-        showServerLoad = snapshot.showServerLoad
-        showLoadOnHover = snapshot.showLoadOnHover
-        fontLigatures = snapshot.fontLigatures
-        reconnectAutomatically = snapshot.reconnectAutomatically
-        logFolderPath = snapshot.logFolderPath
-        transferNotifications = snapshot.transferNotifications
     }
 }

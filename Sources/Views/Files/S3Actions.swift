@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NewBucketSheet: View {
     let browser: FileBrowser
+    @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var region: String
@@ -31,10 +32,10 @@ struct NewBucketSheet: View {
             }
             .disabled(creating)
             Text("Use 3–63 lowercase letters, digits, dots or hyphens. Choose a region supported by this endpoint.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
             if let failure {
-                Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                FormProblem(failure)
             }
             HStack {
                 if creating { ProgressView().controlSize(.small) }
@@ -75,6 +76,7 @@ struct NewBucketSheet: View {
 struct S3DeletionSheet: View {
     let browser: FileBrowser
     let request: S3Deletion
+    @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var approved = false
 
@@ -104,7 +106,7 @@ struct S3DeletionSheet: View {
                     .font(.headline)
                 if request.markers > 0 {
                     Text("Files  \(request.count - request.markers)     Folder markers  \(request.markers)")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSecondary.color)
                 }
                 Text("This includes hidden files and all subfolders. Termstead can’t undo this action.")
                     .fixedSize(horizontal: false, vertical: true)
@@ -112,7 +114,7 @@ struct S3DeletionSheet: View {
                 ProgressView("Deleted \(request.removed) of \(request.count)",
                              value: Double(request.removed), total: Double(request.count))
             case .failed(let reason):
-                Text(reason).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                FormProblem(reason)
             }
             HStack {
                 Spacer()
@@ -152,36 +154,18 @@ struct S3PropertyRows: View {
     @State private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Section {
             if let details {
-                if let type = details.contentType { row("Content-Type", type) }
-                if let value = details.storageClass { row("Storage Class", value) }
-                if let value = details.encryption { row("Encryption", value) }
-                if let version = details.versionID { row("Version ID", version, copyable: true) }
-                if !details.metadata.isEmpty {
-                    Divider1(theme.border)
-                    Text("Metadata").font(SBFont.ui(12.5, .semibold))
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(details.metadata.keys.sorted(), id: \.self) { key in
-                                row(key, details.metadata[key] ?? "", copyable: true)
-                            }
-                        }
-                        .padding(.trailing, SlimScroller.lane)
-                        .background(ThinScroller(isDark: theme.isDark))
-                    }
-                    // Put the scroller in the form margin, outside the copy column.
-                    .padding(.trailing, -SlimScroller.lane)
-                    .frame(height: min(CGFloat(details.metadata.count) * 32, 128))
-                }
+                if let type = details.contentType { ValueRow("Content type", type) }
+                if let value = details.storageClass { ValueRow("Storage class", value) }
+                if let value = details.encryption { ValueRow("Encryption", value) }
+                if let version = details.versionID { CopyableRow(label: "Version ID", value: version) }
             } else if let failure {
-                Text(failure).font(SBFont.ui(12)).foregroundStyle(theme.textSecondary.color)
+                Text(failure)
+                    .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Loading object details…").foregroundStyle(theme.textSecondary.color)
-                }
+                LabeledContent("Reading the object’s details…") { ProgressView().controlSize(.small) }
             }
         }
         .task(id: file.path) {
@@ -193,20 +177,12 @@ struct S3PropertyRows: View {
                 }
             }
         }
-    }
-
-    private func row(_ label: String, _ value: String, copyable: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(SBFont.ui(12.5))
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: 80, alignment: .leading)
-                .lineLimit(1).help(label)
-            Text(value)
-                .textSelection(.enabled)
-                .lineLimit(1).truncationMode(.middle).help(value)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if copyable { PropertyCopyButton(value: value, label: "Copy " + label, theme: theme) }
+        if let details, !details.metadata.isEmpty {
+            Section("Metadata") {
+                ForEach(details.metadata.keys.sorted(), id: \.self) { key in
+                    CopyableRow(label: key, value: details.metadata[key] ?? "")
+                }
+            }
         }
     }
 }

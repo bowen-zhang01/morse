@@ -101,10 +101,7 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
         }
 
         guard let window else { return }
-        // The titlebar is transparent, so this paints the strip above the form's
-        // own header as well as the window behind it.
         window.appearance = theme.appearance
-        window.backgroundColor = theme.chrome.nsColor
     }
 
     func dismiss() {
@@ -152,17 +149,8 @@ final class FormWindowHost: NSObject, NSWindowDelegate {
         )
         let controller = NSHostingController(rootView: content)
         let window = FormWindow(contentViewController: controller)
-        // Properties starts with a selectable file name and a copy button.
-        // Give it a dedicated draggable titlebar above those controls.
-        switch route {
-        case .fileProperties, .s3Versions:
-            window.styleMask = [.titled, .closable]
-        default:
-            window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.titleVisibility = .hidden
-        }
+        window.styleMask = [.titled, .closable]
         window.title = route.formTitle
-        window.titlebarAppearsTransparent = true
         // The form is full of text fields; dragging inside one selects text and
         // must not walk the window across the screen.
         window.isMovableByWindowBackground = false
@@ -314,16 +302,16 @@ private struct FormRoot: View {
 }
 
 extension AppState.Route {
-    /// Names the window in the Window menu and in any visible titlebar.
+    /// The window's title.
     var formTitle: String {
         switch self {
-        case .newSession: "New session"
-        case .sessionSettings: "Session settings"
-        case .portForwarding: "Port forwarding"
-        case .newGroup: "New group"
-        case .groupSettings: "Group settings"
-        case .quickConnect: "Quick connect"
-        case .snippet(let id): id == nil ? "New snippet" : "Edit snippet"
+        case .newSession: "New Session"
+        case .sessionSettings: "Session Settings"
+        case .portForwarding: "Port Forwarding"
+        case .newGroup: "New Group"
+        case .groupSettings: "Group Settings"
+        case .quickConnect: "Connect to Address"
+        case .snippet(let id): id == nil ? "New Snippet" : "Edit Snippet"
         case .sessionTransfer(let mode): mode.title
         case .s3Versions(_, let deleted, _, _): deleted ? "Deleted Objects" : "Version History"
         case .fileProperties: "Properties"

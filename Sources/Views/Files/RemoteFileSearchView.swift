@@ -38,8 +38,8 @@ struct RemoteFileSearchView: View {
                     Text("\(results.count) found").fixedSize()
                 }
             }
-            .font(SBFont.ui(11))
-            .foregroundStyle(theme.textMuted.color)
+            .font(.subheadline)
+            .foregroundStyle(theme.textSecondary.color)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(results) { resultRow($0) }
@@ -92,14 +92,14 @@ struct RemoteFileSearchView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: file.kind == .directory ? "folder" : file.kind == .symlink ? "arrow.up.right.square" : "doc")
+                    .foregroundStyle((file.kind == .directory ? theme.accent : theme.textSecondary).color)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.name)
-                        .font(SBFont.ui(12.5))
                         .foregroundStyle(theme.text.color)
                     Text(RemotePath.parent(of: file.path))
-                        .font(SBFont.mono(10.5))
-                        .foregroundStyle(theme.textMuted.color)
+                        .font(.subheadline.monospaced())
+                        .foregroundStyle(theme.textSecondary.color)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)

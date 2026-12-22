@@ -40,7 +40,7 @@ struct RDPCertificate: Equatable, Sendable {
     /// Whether macOS trusts it for `host` — a certificate from a CA in the
     /// Keychain or the system's roots, for that name and still valid. Off
     /// the main thread: an evaluation may fetch intermediates or revocation.
-    /// `nil` when trusted, else why not, in macOS's words.
+    /// `nil` when trusted, else why not, in macOS's words and as a sentence.
     func systemDistrust(for host: String) async -> String? {
         let chain = chain
         return await BlockingWork.wait {
@@ -53,7 +53,9 @@ struct RDPCertificate: Equatable, Sendable {
                   let trust else { return "The certificate could not be read." }
             var error: CFError?
             if SecTrustEvaluateWithError(trust, &error) { return nil }
-            return (error as (any Error)?)?.localizedDescription ?? "macOS does not trust it."
+            let reason = (error as (any Error)?)?.localizedDescription ?? "macOS does not trust it"
+            // macOS leaves out the full stop, and the question goes on after it.
+            return reason.hasSuffix(".") ? reason : reason + "."
         }
     }
 }

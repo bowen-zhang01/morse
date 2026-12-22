@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import Testing
 @testable import Termstead
 
@@ -47,10 +48,24 @@ final class ConnectionIntegrationTests {
         return process.terminationStatus
     }
 
-    private func startServer(passphrase: String = "", sftp: Bool = true, sftpOnly: Bool = false) async throws {
+    /// - Parameter linux: it answers the scripts that read a server's load, for
+    ///   as long as they are asked: this Mac has no /proc.
+    private func startServer(passphrase: String = "", sftp: Bool = true, sftpOnly: Bool = false,
+                             linux: Bool = false) async throws {
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path("hostkey")])
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", passphrase, "-C", "termstead-test", "-f", path("clientkey")])
         try FileManager.default.copyItem(atPath: path("clientkey.pub"), toPath: path("authorized_keys"))
+        try #"""
+            case "$SSH_ORIGINAL_COMMAND" in
+            */proc/mounts*) while :; do echo @end; sleep 1 || exit; done ;;
+            */proc/stat*)
+              while :; do
+                printf '@stat\ncpu 100 0 0 100\n@mem\nMemTotal: 1024 kB\n@up\n10 0\n@end\n'
+                sleep 1 || exit
+              done ;;
+            *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
+            esac
+            """#.write(toFile: path("linux.sh"), atomically: true, encoding: .utf8)
 
         // Ports are tried until sshd stays up: another process may hold one.
         for candidate in (0..<20).map({ _ in Int.random(in: 30000...60000) }) {
@@ -66,6 +81,7 @@ final class ConnectionIntegrationTests {
             KbdInteractiveAuthentication no
             \(sftp ? "Subsystem sftp /usr/libexec/sftp-server" : "")
             \(sftpOnly ? "ForceCommand internal-sftp\nPermitTTY no" : "")
+            \(linux ? "ForceCommand /bin/sh \(path("linux.sh"))" : "")
             """
             try config.write(toFile: path("sshd_config"), atomically: true, encoding: .utf8)
             let process = Process()
@@ -298,9 +314,9 @@ final class ConnectionIntegrationTests {
         var handled = 0
     }
 
-    /// The sidebar turns to SFTP once ssh is in — not while it is still
+    /// The inspector turns to the files once ssh is in — not while it is still
     /// asking for a passphrase — and opens on a folder already loaded.
-    @Test func theSidebarTurnsToFilesOnceLoggedIn() async throws {
+    @Test func theInspectorTurnsToFilesOnceLoggedIn() async throws {
         try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
         try await startServer(passphrase: "correct horse")
         let (connection, appState, store, log) = try loggingIn(directSession())
@@ -310,19 +326,19 @@ final class ConnectionIntegrationTests {
         guard await expectScreen(connection, contains: "Enter passphrase for key") else { return }
         try await Task.sleep(for: .seconds(1))
         #expect(log.logins == 0, "a passphrase prompt is not a login")
-        #expect(appState.sidebarTab == .sessions)
+        #expect(appState.inspectorTab == .status)
 
         connection.terminalView.send(txt: "correct horse\r")
         try await awaitCondition(timeout: 20) { log.handled == 1 }
         #expect(log.logins == 1)
-        #expect(appState.sidebarTab == .files)
+        #expect(appState.inspectorTab == .files)
         #expect(connection.fileBrowser.path != nil)
         #expect(connection.fileBrowser.problem == nil)
     }
 
     /// The load watch rides the terminal's connection. This server is the
-    /// Mac itself, which has no /proc: the watch says so and stops, and
-    /// the status bar shows nothing rather than zeros.
+    /// Mac itself, which has no /proc: the watch says so and stops, and the
+    /// inspector hears of it, rather than go on waiting or show zeros.
     @Test func serverLoadOnAServerWithoutProcStops() async throws {
         try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
         try await startServer()
@@ -331,9 +347,12 @@ final class ConnectionIntegrationTests {
         _ = store
 
         try await awaitCondition(timeout: 20) { log.logins == 1 }
+        let heard = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = connection.loadIsUnsupported } onChange: { heard.withLock { $0 = true } }
         connection.watchesLoad = true
         try await awaitCondition(timeout: 10) { connection.loadIsUnsupported }
         #expect(connection.serverLoad == nil)
+        #expect(heard.withLock { $0 })
     }
 
     @Test func aStalledDiskWatchDoesNotBlockOtherServerMetrics() async throws {
@@ -357,9 +376,9 @@ final class ConnectionIntegrationTests {
         #expect(readings.allSatisfy { $0.fileSystems.isEmpty })
     }
 
-    /// A server without SFTP — a switch, a router — keeps the session tree in
-    /// the sidebar rather than turning to an error.
-    @Test func aServerWithoutSFTPLeavesTheSidebarAlone() async throws {
+    /// A server without SFTP — a switch, a router — leaves the inspector on its
+    /// status rather than turning it to an error.
+    @Test func aServerWithoutSFTPLeavesTheInspectorAlone() async throws {
         try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
         try await startServer(sftp: false)
         let (connection, appState, store, log) = try loggingIn(directSession())
@@ -368,7 +387,7 @@ final class ConnectionIntegrationTests {
 
         try await awaitCondition(timeout: 20) { log.handled == 1 }
         #expect(log.logins == 1)
-        #expect(appState.sidebarTab == .sessions)
+        #expect(appState.inspectorTab == .status)
         #expect(connection.fileBrowser.problem != nil)
     }
 
@@ -377,18 +396,18 @@ final class ConnectionIntegrationTests {
         try await startServer(sftpOnly: true)
         var session = directSession()
         session.kind = .sftp
-        let domain = "termstead-sftp-sidebar-\(UUID())"
+        let domain = "termstead-sftp-inspector-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let appState = AppState(defaults: defaults)
-        appState.sidebarTab = .snippets
-        appState.isSidebarHidden = true
+        appState.inspectorTab = .snippets
+        appState.isInspectorShown = false
         let (connection, _, store, log) = try loggingIn(session, appState: appState, opensFilesAfterLogin: false)
         defer { connection.close() }
         try await awaitCondition(timeout: 10) { log.handled == 1 }
         #expect(store.active === connection)
-        #expect(appState.sidebarTab == .files)
-        #expect(!appState.isSidebarHidden)
+        #expect(appState.inspectorTab == .files)
+        #expect(appState.isInspectorShown)
         let browser = connection.fileBrowser
         let local = appState.localFiles
         #expect(!browser.canFollowTerminal)
@@ -1047,6 +1066,167 @@ final class ConnectionIntegrationTests {
         guard await expectScreen(connection, contains: "Press Return to reconnect", timeout: 10) else { return }
         #expect(connection.sftp == nil)
         await #expect(throws: SFTPError.self) { try await stale.list(remote.path) }
+    }
+
+    // MARK: - Nothing stays connected
+
+    /// The connections the server has open: a process of its own for each.
+    private var serverConnections: [pid_t] {
+        sshd.map { children(of: $0.processIdentifier) } ?? []
+    }
+
+    private func children(of pid: pid_t) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 64)
+        _ = proc_listchildpids(pid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return pids.filter { $0 > 0 }
+    }
+
+    private func isGone(_ pid: pid_t) -> Bool { kill(pid, 0) == -1 && errno == ESRCH }
+
+    /// A tab on the test's own server, logged in and at its prompt.
+    private func openTab(_ session: Session? = nil, config: String = "") async throws -> Connection {
+        let session = session ?? directSession()
+        var plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true)
+        plan.config += config
+        let connection = Connection(sessionID: session.id, title: session.id, address: "",
+                                    keyDescription: "", keychain: keychain)
+        connection.start(plan)
+        try #require(await run("echo TERMSTEAD_$((6*7))_OK", in: connection, until: "TERMSTEAD_42_OK"))
+        return connection
+    }
+
+    /// ssh stays connected until its last channel closes, and the two that read
+    /// the load never close by themselves.
+    @Test func exitEndsAConnectionWhoseLoadIsWatched() async throws {
+        try await startServer(linux: true)
+        let connection = try await openTab()
+        defer { connection.close() }
+        connection.watchesLoad = true
+        try await awaitCondition(timeout: 10) { connection.serverLoad != nil }
+
+        connection.terminalView.send(txt: "exit\r")
+        let ended = (try? await awaitCondition(timeout: 6) { !connection.state.isRunning }) != nil
+        #expect(ended, "still connected after exit")
+        #expect(connection.state == .exited(code: 0))
+        #expect(serverConnections.isEmpty)
+    }
+
+    /// The server has stopped reading, as one does across a network that is
+    /// gone, with files on their way to it: ssh waits to say goodbye until they
+    /// are out, still connected. Several files, since one channel has no more
+    /// on its way than the sockets between here and there can hold.
+    @Test func aClosedTabEndsAnSSHThatIsStuck() async throws {
+        try await startServer()
+        let connection = try await openTab()
+        let ssh = connection.terminalView.process.shellPid
+        let client = try #require(connection.sftp)
+        let uploads = (0..<8).map { _ in
+            let upload = Process()
+            upload.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
+            upload.arguments = client.shellArguments("exec cat >/dev/null")
+            upload.standardInput = FileHandle(forReadingAtPath: "/dev/zero")
+            upload.standardError = FileHandle.nullDevice
+            return upload
+        }
+        defer { for upload in uploads where upload.isRunning { upload.terminate() } }
+        for upload in uploads { try upload.run() }
+        try await Task.sleep(for: .seconds(1))
+        // The connection's own process is a child of the one sshd started.
+        var server = serverConnections
+        try #require(server.count == 1)
+        server += server.flatMap(children)
+        for pid in server { kill(pid, SIGSTOP) }
+        defer { for pid in server { kill(pid, SIGCONT) } }
+        try await Task.sleep(for: .seconds(1))
+
+        connection.close()
+        let ended = (try? await awaitCondition(timeout: 3) { isGone(ssh) }) != nil
+        #expect(ended, "ssh outlived its tab")
+        if !ended { kill(ssh, SIGKILL) }
+    }
+
+    /// A jump host is an ssh of its own that reads the user's config. Where
+    /// that shares connections, as many do, it went to the background and kept
+    /// the way to the jump host open for as long as it says there.
+    @Test func aClosedTabLeavesNoJumpHostConnected() async throws {
+        try await startServer()
+        let user = NSUserName()
+        let hop = JumpHost(host: "\(user)@127.0.0.1:\(port)", auth: .key, keyPath: path("clientkey"))
+        let session = Session(id: "itest", user: user, host: "127.0.0.1", port: port, icon: .server,
+                              auth: .key, keyPath: path("clientkey"), jumps: [hop])
+        let shared = FileManager.default.temporaryDirectory.appendingPathComponent("hop\(port)").path
+        let connection = try await openTab(session, config: """
+
+            Host *
+              ControlMaster auto
+              ControlPath \(shared)
+              ControlPersist 60
+
+            """)
+        #expect(serverConnections.count == 2, "one to the jump host, and through it one to the target")
+
+        connection.close()
+        let ended = (try? await awaitCondition(timeout: 3) { serverConnections.isEmpty }) != nil
+        #expect(ended, "still connected to the jump host")
+        if !ended { try run(SSHLaunch.executable, ["-F", "/dev/null", "-S", shared, "-O", "exit", "hop"]) }
+    }
+
+    /// An ssh typed into a local terminal is the shell's and not the app's. It
+    /// ends as the terminal hangs up.
+    @Test func aClosedLocalTerminalEndsTheSSHTypedInIt() async throws {
+        try await startServer()
+        let plan = try testConfig(SSHLaunch.plan(for: directSession(), sessions: [:]), batch: true)
+        try plan.config.write(toFile: path("typed"), atomically: true, encoding: .utf8)
+        let tab = Connection(sessionID: nil, title: "Local", address: "", keyDescription: "", isLocalShell: true)
+        tab.startLocalShell()
+        try #require(await run("echo TERMSTEAD_$((6*7))_OK", in: tab, until: "TERMSTEAD_42_OK"))
+        tab.terminalView.send(txt: "ssh -F '\(path("typed"))' \(plan.target.alias)\r")
+        try await awaitCondition(timeout: 10) { serverConnections.count == 1 }
+        // Only the server's shell knows where it was reached from.
+        try #require(await run("echo FROM_${SSH_CONNECTION%% *}_OK", in: tab, until: "FROM_127.0.0.1_OK"))
+
+        tab.close()
+        let ended = (try? await awaitCondition(timeout: 3) { serverConnections.isEmpty }) != nil
+        #expect(ended, "the ssh in it outlived the terminal")
+    }
+
+    /// `nohup` has the app ignore SIGHUP. Handed on to ssh, a tab's connection
+    /// went on after the app had been killed.
+    @Test func sshHearsItsTerminalHangUp() async throws {
+        let before = signal(SIGHUP, SIG_IGN)
+        defer { signal(SIGHUP, before) }
+        try await startServer()
+        let connection = try await openTab()
+        defer { connection.close() }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, connection.terminalView.process.shellPid]
+        try #require(sysctl(&name, 4, &info, &size, nil, 0) == 0 && size > 0)
+        #expect(info.kp_proc.p_sigignore & (1 << (SIGHUP - 1)) == 0)
+    }
+
+    /// Quitting ends what no tab shows as well — another workspace's tabs, the
+    /// tunnels — and does not leave it to the terminals hanging up.
+    @Test func quittingLeavesNothingConnected() async throws {
+        try await startServer()
+        let store = ConnectionStore()
+        let parked = try await openTab(), shown = try await openTab(), tunnel = try await openTab()
+        store.add(parked)
+        store.saveWorkspace(name: "Web", appearance: AppState().windowLayout)
+        _ = store.switchWorkspace(nil, appearance: AppState().windowLayout, sessions: .sample())
+        store.add(shown)
+        store.tunnels.append(tunnel)
+        #expect(store.everyConnection.count == 3 && store.connections.count == 1)
+        let all = store.everyConnection.map(\.terminalView.process.shellPid)
+
+        let delegate = AppDelegate()
+        delegate.connectionStore = store
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        // The app is gone from here on.
+        #expect(all.allSatisfy(isGone))
+        try? await awaitCondition(timeout: 2) { serverConnections.isEmpty }
+        #expect(serverConnections.isEmpty)
+        for connection in store.everyConnection { connection.close() }
     }
 }
 

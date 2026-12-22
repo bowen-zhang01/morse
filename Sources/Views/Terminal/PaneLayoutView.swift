@@ -8,8 +8,8 @@ struct PaneLayoutView: View {
     @Environment(ConnectionStore.self) private var connectionStore
     /// Where the dividers sit, as a share of the width and of the height.
     /// Four panes share both, so their dividers cross.
-    @AppStorage("panes.columns") private var columns = 0.5
-    @AppStorage("panes.rows") private var rows = 0.5
+    @AppStorage(AppState.paneColumnsKey) private var columns = 0.5
+    @AppStorage(AppState.paneRowsKey) private var rows = 0.5
 
     var body: some View {
         if connectionStore.presentsDesktop {
@@ -97,9 +97,9 @@ struct PaneSplit<First: View, Second: View>: View {
     }
 }
 
-/// The grab strip on a divider. AppKit for the sidebar handle's reasons (see
-/// `SidebarResizeHandle`): a drag here must never move the window, and on
-/// macOS 14 the cursor comes from a tracking area.
+/// The grab strip on a divider. AppKit for `ColumnResizeHandle`'s reasons: a
+/// drag here must never move the window, and on macOS 14 the cursor comes from
+/// a tracking area.
 struct PaneSplitHandle: NSViewRepresentable {
     @Binding var fraction: Double
     var total: CGFloat
@@ -179,29 +179,31 @@ struct PaneView: View {
     /// its inactive split panes. A quieter tab line and a hollow cursor alone
     /// did not tell the panes apart. An accent frame round the focused pane
     /// did, but glared, and its top edge was clipped by the window's.
-    private var isDimmed: Bool { isSplit && !connectionStore.typingReaches(pane: pane) }
+    ///
+    /// Not an empty pane: there is no typing to go astray there, and what it
+    /// says is meant to be read.
+    private var isDimmed: Bool {
+        isSplit && !connectionStore.typingReaches(pane: pane) && connectionStore.active(in: pane) != nil
+    }
 
     /// How far a dimmed pane's content is pulled towards its background.
     static let dimming = 0.4
-    /// The focused pane's line under its tabs: there, but quiet.
-    static let focusLineOpacity = 0.6
-
     var body: some View {
         VStack(spacing: 0) {
             if !hidesTabs {
                 TabBarView(pane: pane)
                     .frame(height: Metrics.tabBarHeight)
-                    .background(theme.sidebar.color)
+                    .background(theme.window.color)
                     .overlay(alignment: .bottom) {
                         if connectionStore.receivesBroadcast(pane: pane) {
                             // Every pane typing will reach, focused or not: the
                             // warning colour, as this is easy to forget is on.
                             Rectangle()
-                                .fill(theme.ansiYellow.color.opacity(0.85))
+                                .fill(theme.warning.color)
                                 .frame(height: 2)
                         } else if isSplit && isFocused {
                             Rectangle()
-                                .fill(theme.accent.color.opacity(Self.focusLineOpacity))
+                                .fill(theme.accent.color)
                                 .frame(height: 2)
                         } else {
                             Divider1(theme.border)
@@ -221,14 +223,14 @@ struct PaneView: View {
     private var paneContent: some View {
 
             if let connection = connectionStore.active(in: pane), let desktop = connection.desktop {
-                RDPPane(connection: connection, desktop: desktop, theme: theme,
+                RDPPane(connection: connection, desktop: desktop, theme: themeStore.scheme,
                         font: themeStore.terminalFont(size: connection.fontSize),
                         takesFocus: isFocused,
                         onFocus: { connectionStore.focus(pane: pane) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay { RDPQuestionView(desktop: desktop) }
             } else if let connection = connectionStore.active(in: pane), let desktop = connection.vnc {
-                VNCPane(connection: connection, desktop: desktop, theme: theme,
+                VNCPane(connection: connection, desktop: desktop, theme: themeStore.scheme,
                         font: themeStore.terminalFont(size: connection.fontSize), takesFocus: isFocused,
                         onFocus: { connectionStore.focus(pane: pane) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -253,9 +255,9 @@ struct PaneView: View {
                 .foregroundStyle(theme.text.color)
                 .padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.sidebar.color)
+                .background(theme.window.color)
             } else if let connection = connectionStore.active(in: pane) {
-                TerminalPane(connection: connection, theme: theme,
+                TerminalPane(connection: connection, theme: themeStore.scheme,
                              font: themeStore.terminalFont(size: connection.fontSize),
                              copyOnSelect: themeStore.copyOnSelect,
                              cursorShape: themeStore.cursorShape,
@@ -299,7 +301,7 @@ struct PaneView: View {
         let remote = connection.fileBrowser
         let local = appState.localFiles
         return FileBrowserView(browser: remote, title: connection.title,
-                               transfer: .init(title: "Download to Local Folder", symbol: themeStore.sidebarSide.towardSidebarArrow,
+                               transfer: .init(title: "Download to Local Folder", symbol: "arrow.right",
                                                available: local.downloadDestination != nil) { files in
             connectionStore.focus(pane: pane)
             appState.showLocalFiles()
@@ -307,7 +309,7 @@ struct PaneView: View {
         }, onFocus: { connectionStore.focus(pane: pane) }, defaultListStyle: .detailed, searchShortcut: "⌘F")
             .id(connection.id)
             .padding(12)
-            .background(theme.sidebar.color)
+            .background(theme.window.color)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { connectionStore.focus(pane: pane) })
     }
@@ -319,7 +321,7 @@ struct PaneView: View {
                 Divider1(theme.border)
                 FileActivityStrip(browser: browser, theme: theme)
                     .padding(12)
-                    .background(theme.sidebar.color)
+                    .background(theme.window.color)
             }
         }
     }
@@ -335,21 +337,14 @@ struct EmptyPaneView: View {
     var pane: Int
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "terminal")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(theme.textFaint.color)
-            Text("Double-click a session to open it here")
-                .font(SBFont.ui(12.5))
-                .foregroundStyle(theme.textMuted.color)
-            Button("Quick Connect…") {
+        EmptyNotice("Empty Pane", symbol: "terminal", detail: "Double-click a session to open it here.") {
+            Button("Connect to Address…") {
                 connectionStore.focus(pane: pane)
                 appState.route = .quickConnect
             }
-            .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28, fontSize: 12.5, filled: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.terminal.color)
+        .background(theme.window.color)
         .contentShape(Rectangle())
         .onTapGesture { connectionStore.focus(pane: pane) }
     }

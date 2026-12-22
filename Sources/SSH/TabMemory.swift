@@ -99,7 +99,7 @@ struct TabMemory: Codable, Equatable, Sendable {
     /// Opens the tabs again, in their panes and order, with the same ones in
     /// front and the same pane focused.
     @MainActor
-    func reopen(in connections: ConnectionStore, sessions: SessionStore, preservesSidebar: Bool = false) {
+    func reopen(in connections: ConnectionStore, sessions: SessionStore, preservesInspector: Bool = false) {
         let plan = reopenable(in: sessions)
         let layout = plan.layout ?? .single
         connections.setLayout(layout)
@@ -116,7 +116,7 @@ struct TabMemory: Codable, Equatable, Sendable {
             }
             if let last = connections.connections.last {
                 last.initialFileDirectory = tab.remoteDirectory
-                last.preservesSidebarOnLogin = preservesSidebar
+                last.preservesInspectorOnLogin = preservesInspector
                 opened.append(last.id)
             }
         }

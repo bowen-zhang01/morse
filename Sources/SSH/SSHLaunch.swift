@@ -79,10 +79,13 @@ struct SSHLaunchPlan: Equatable, Sendable {
     /// sleep on another network — ends after a minute rather than ssh's
     /// default ninety seconds, and the tab can reconnect.
     ///
+    /// `ForkAfterAuthentication=no`: a config that sends ssh to the background
+    /// once it is logged in would leave it running there, out of the tab's reach.
+    ///
     /// `tunnelOnly` is ssh's `-N`: the tunnels and no shell.
     func arguments(configPath: String, controlPath: String? = nil, tunnelOnly: Bool = false) -> [String] {
         var arguments = ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
-                         "-o", "ClearAllForwardings=yes"]
+                         "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no"]
         if let controlPath {
             arguments += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(controlPath)",
                           "-o", "ControlPersist=no"]
@@ -416,6 +419,10 @@ enum SSHLaunch {
         }
         lines.append("")
         lines.append("Host *")
+        // For the jump hosts, which `-o` does not reach. With `ControlPersist` in
+        // the user's config, each left an ssh in the background, still connected
+        // after its tab was closed.
+        lines.append("  ControlMaster no")
         lines.append("  Include ~/.ssh/config")
         lines.append("  Include /etc/ssh/ssh_config")
         lines.append("")

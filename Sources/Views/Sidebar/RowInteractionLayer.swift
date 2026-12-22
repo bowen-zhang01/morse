@@ -60,6 +60,9 @@ struct RowInteraction: NSViewRepresentable {
     /// A right-click (or ⌃-click) on the row, just before SwiftUI shows its
     /// context menu — so the row it applies to is highlighted, as in Finder.
     var onContextClick: (() -> Void)?
+    /// Here rather than as the row's `.help`: this view is the one under the
+    /// pointer.
+    var toolTip: String?
 
     func makeNSView(context: Context) -> RowInteractionView {
         RowInteractionView()
@@ -88,6 +91,7 @@ struct RowInteraction: NSViewRepresentable {
         view.onSpringOpen = onSpringOpen
         view.keyboard = keyboard
         view.onContextClick = onContextClick
+        view.toolTip = toolTip
     }
 }
 

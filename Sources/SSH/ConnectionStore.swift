@@ -52,17 +52,26 @@ final class ConnectionStore {
     private(set) var focusedPane = 0
     /// Presentation keeps the pane layout and all background tabs intact.
     var presentsDesktop = false
+    /// Nothing is open. Split, the panes show even when empty: each says how
+    /// to fill it.
+    var showsWelcome: Bool { connections.isEmpty && layout == .single }
     /// The tab chosen last in each pane.
     private var activeByPane: [Int: UUID] = [:]
 
     struct WorkspaceLayout: Codable, Equatable, Sendable {
         var sidebarWidth: Double
         var sidebarHidden: Bool
+        /// The sidebar could once sit on the right; kept so that earlier
+        /// versions still read the file.
         var sidebarSide: String
+        /// The inspector's page. Earlier versions had these in the sidebar.
         var sidebarTab: String
         var columns: Double
         var rows: Double
         var localDirectory: String?
+        /// `nil` in a layout saved before there was an inspector.
+        var inspectorShown: Bool?
+        var inspectorWidth: Double?
     }
 
     struct Workspace: Codable, Identifiable {
@@ -119,6 +128,37 @@ final class ConnectionStore {
             workspaces = saved
             if migrated { persistWorkspaces() }
         }
+    }
+
+    // MARK: - Recent machines
+
+    /// The saved sessions connected to last, latest first. By identity: a
+    /// machine renamed since is the same machine.
+    private(set) var recentIdentities: [UUID] = []
+    /// `nil` keeps the list in memory: the sample tree's machines are not the
+    /// user's, and must not turn up among theirs.
+    @ObservationIgnored private var recentDefaultsKey: String?
+    static let recentLimit = 6
+
+    func loadRecentSessions(key: String?) {
+        guard let key else { return }
+        recentDefaultsKey = key + ".recent"
+        recentIdentities = (UserDefaults.standard.stringArray(forKey: key + ".recent") ?? []).compactMap(UUID.init)
+    }
+
+    /// Those still saved. A deleted one stays on the list, unseen, until
+    /// others push it off: an undo or an import can bring it back.
+    func recentSessions(in store: SessionStore) -> [Session] {
+        let byIdentity = Dictionary(store.sessions.values.compactMap { session in session.persistentID.map { ($0, session) } },
+                                    uniquingKeysWith: { first, _ in first })
+        return recentIdentities.compactMap { byIdentity[$0] }
+    }
+
+    private func noteRecent(_ session: Session) {
+        guard let identity = session.persistentID, recentIdentities.first != identity else { return }
+        recentIdentities = Array(([identity] + recentIdentities.filter { $0 != identity }).prefix(Self.recentLimit))
+        guard let recentDefaultsKey else { return }
+        UserDefaults.standard.set(recentIdentities.map(\.uuidString), forKey: recentDefaultsKey)
     }
 
     private func persistWorkspaces() {
@@ -200,7 +240,7 @@ final class ConnectionStore {
             return parked.appearance
         }
         if let workspace = workspaces.first(where: { $0.id == id }) {
-            workspace.memory.reopen(in: self, sessions: sessions, preservesSidebar: true)
+            workspace.memory.reopen(in: self, sessions: sessions, preservesInspector: true)
             return workspace.appearance
         }
         var empty = appearance
@@ -432,6 +472,7 @@ final class ConnectionStore {
     /// opens another — a second shell on the same server is a normal thing to want.
     func connect(sessionID: String, in store: SessionStore, newTab: Bool = false) {
         guard let session = store.session(sessionID) else { return }
+        noteRecent(session)
         if !newTab, let existing = liveTab(for: session) {
             activeID = existing.id
             return
@@ -639,7 +680,7 @@ final class ConnectionStore {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let connection = Connection(sessionID: nil, title: trimmed, address: trimmed,
-                                    keyDescription: "key: ssh default")
+                                    keyDescription: Self.defaultKeyDescription)
         add(connection)
         do {
             connection.start(try SSHLaunch.plan(forAddress: trimmed))
@@ -761,8 +802,14 @@ final class ConnectionStore {
         close(id)
     }
 
+    /// Ends every connection, in sight or not, and leaves the lists as they
+    /// are: at the end, the app still has to note which tabs were open.
+    func endAll() {
+        for connection in everyConnection { connection.close() }
+    }
+
     func closeAll() {
-        for connection in allTabs + tunnels { connection.close() }
+        endAll()
         parkedWorkspaces.removeAll()
         connections.removeAll()
         tunnels.removeAll()
@@ -797,20 +844,17 @@ final class ConnectionStore {
         activeID = connection.id
     }
 
-    /// How the tab logs in, for the status bar. The bare file name read as
-    /// just another word ("termstead-lab" — a host? a user?), so it says "key".
+    /// How the tab logs in, for the inspector. The bare file name read as
+    /// just another word ("termstead-lab" — a host? a user?), so it says "Key".
+    /// Empty for the protocols that do not log in over ssh.
     static func keyDescription(for session: Session) -> String {
-        switch (session.kind, session.auth) {
-        case (.s3, _): "S3 · " + (session.s3Options?.region ?? "us-east-1")
-        case (.rdp, _): "RDP"
-        case (.vnc, _): "VNC"
-        case (.telnet, _): "not encrypted"
-        case (.sftp, .password): "SFTP · password"
-        case (.ssh, .password): "password"
-        case (.ssh, .key), (.sftp, .key):
-            // An empty path leaves the choice to ssh: agent and default keys.
-            (session.kind == .sftp ? "SFTP · " : "")
-                + (session.keyPath.isEmpty ? "key: ssh default" : "key: " + (session.keyPath as NSString).lastPathComponent)
+        guard session.kind.usesSSHAuthentication else { return "" }
+        return switch session.auth {
+        case .password: "Password"
+        // An empty path leaves the choice to ssh: agent and default keys.
+        case .key: session.keyPath.isEmpty ? defaultKeyDescription : "Key " + (session.keyPath as NSString).lastPathComponent
         }
     }
+
+    static let defaultKeyDescription = "ssh’s default keys"
 }

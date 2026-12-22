@@ -74,6 +74,11 @@ public class PseudoTerminalHelpers {
             return nil
         }
         if pid == 0 {
+            // TERMSTEAD PATCH (see PATCHES.md): a signal ignored here stays
+            // ignored in the program, among them the one for a hangup.
+            for number in 1..<NSIG {
+                signal(number, SIG_DFL)
+            }
             if let currentDirectory {
                 _ = currentDirectory.withCString { p in
                     chdir(p)

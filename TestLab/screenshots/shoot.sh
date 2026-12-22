@@ -12,8 +12,8 @@
 #
 # Capture the window by id (see CLAUDE.md), downscale to 1600 px wide with
 # `sips -Z 1600`, and save into docs/images/. Extra arguments go to the app:
-# `open -sb-sidebar files` for the SFTP shot (the sidebar stays on Sessions
-# otherwise: it does not turn to SFTP on login here), and
+# `open -sb-inspector files` for the shot of the files (the inspector stays on
+# Status otherwise: it does not turn to them on login here), and
 # `open -sb-route sessionSettings -sb-session staging-app` for the form.
 #
 # The desktop logs in as `dev` (password `dev`, made by `stage`) and needs
@@ -59,7 +59,7 @@ open|panes)
     open -n "$APP" --args -sb-store "$store" \
         -sb-connect prod-web-01,prod-web-02,db-primary,staging-app \
         -sb-ssh-prefix "$prefix" \
-        -appearance.theme graphite -appearance.followSystem NO \
+        -appearance.mode light -appearance.scheme.light daylight \
         -files.showAfterLogin NO "$@"
     ;;
 desktop)
@@ -69,7 +69,7 @@ desktop)
     open -n "$APP" --args -sb-store "$store" \
         -sb-connect dev-desktop,prod-web-01,db-primary \
         -sb-ssh-prefix "$PWD/prefix.conf" \
-        -appearance.theme graphite -appearance.followSystem NO \
+        -appearance.mode light -appearance.scheme.light daylight \
         -files.showAfterLogin NO "$@"
     # Once dev is logged in, a file manager and a terminal on its desktop.
     display=

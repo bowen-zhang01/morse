@@ -1,8 +1,8 @@
 import SwiftUI
 
 extension Theme {
-    /// Literal, token for token, from the reference mockup. Everything else in
-    /// the app is measured against this theme, so it is never derived.
+    /// Literal, token for token. The ratios in `derived` are calibrated
+    /// against it, so it is never derived itself.
     static let graphite = Theme(
         id: "graphite",
         name: "Graphite",
@@ -15,6 +15,7 @@ extension Theme {
         inset: RGB(0x191C20),
         elevated: RGB(0x25292F),
         selected: RGB(0x2A2E35),
+        selectedInFocus: RGB(0x5FD4A8),
         selectedStrong: RGB(0x2F343C),
         border: RGB(0x2B2F35),
         borderStrong: RGB(0x353A41),
@@ -27,6 +28,10 @@ extension Theme {
         accent: RGB(0x5FD4A8),
         accentHover: RGB(0x8BE3C2),
         onAccent: RGB(0x0E1012),
+        accentText: RGB(0x5FD4A8),
+        danger: RGB(0xF07178),
+        warning: RGB(0xE5C07B),
+        success: RGB(0x7FD88F),
         ansiText: RGB(0xD7DAE0),
         ansiGreen: RGB(0x7FD88F),
         ansiBlue: RGB(0x6CB6FF),
@@ -75,8 +80,8 @@ extension Theme {
         yellow: 0xFFD400, red: 0xFF5F5F
     )
 
-    // Hues the themes above lack. The canvas, text and ANSI colors are set
-    // here; the chrome around them is derived.
+    // Hues the schemes above lack. The canvas, text and ANSI colors are set
+    // here; the rest is derived.
 
     /// Nord (nordtheme.com, MIT): Polar Night surfaces, Frost accent.
     static let nord = derived(
@@ -98,7 +103,7 @@ extension Theme {
         yellow: 0xFEDE5D, red: 0xFE4450
     )
 
-    /// Order matches the 4×2 grid on the Appearance screen.
+    /// The order Settings lists them in.
     static let all: [Theme] = [graphite, daylight, midnight, sepia,
                                ember, highContrast, nord, synthwave]
 
@@ -106,7 +111,6 @@ extension Theme {
         all.first { $0.id == id } ?? .graphite
     }
 
-    /// The theme used when the system is in light mode and the user asked to
-    /// follow it. Their own pick wins if it is already a light theme.
-    static let systemLight = daylight
+    /// What the terminal wears until another scheme is picked.
+    static func defaultScheme(dark: Bool) -> Theme { dark ? graphite : daylight }
 }

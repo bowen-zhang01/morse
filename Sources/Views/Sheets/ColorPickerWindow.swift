@@ -28,10 +28,10 @@ struct HSBColor: Equatable {
     }
 }
 
-/// The "Custom color" dialog, laid out like Photoshop's Color Picker: a big
+/// The "Custom color…" dialog, laid out like Photoshop's Color Picker: a big
 /// saturation × brightness square, the hue as a vertical strip beside it, the
-/// new color over the current one, the values as H S B, R G B and hex, and OK
-/// and Cancel. Nothing changes until OK.
+/// new color over the current one, the values as H S B, R G B and hex. Nothing
+/// changes until it is confirmed.
 ///
 /// It opens over a form that is itself app-modal, so it runs a modal session
 /// of its own nested inside the form's — the form is blocked while it is up,
@@ -46,7 +46,7 @@ enum ColorPickerWindow {
                         onPick: @escaping (RGB) -> Void) {
         guard window == nil else { return }
         let panel = PickerPanel(contentRect: .zero,
-                                styleMask: [.titled, .closable, .fullSizeContentView],
+                                styleMask: [.titled, .closable],
                                 backing: .buffered, defer: false)
         let finish: (RGB?) -> Void = { picked in
             close()
@@ -56,18 +56,12 @@ enum ColorPickerWindow {
             .environment(\.theme, theme)
         let controller = NSHostingController(rootView: content)
         panel.contentViewController = controller
-        // The system's own centred title, as on a macOS dialog. Drawing one in
-        // SwiftUI would sit below the titlebar, or not paint at all at the
-        // titlebar's height (see CLAUDE.md, the ignored safe-area inset).
-        panel.title = "Color Picker"
-        panel.titleVisibility = .visible
-        panel.titlebarAppearsTransparent = true
+        panel.title = "Custom Color"
         panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
         panel.worksWhenModal = true
         panel.level = .modalPanel
         panel.appearance = theme.appearance
-        panel.backgroundColor = theme.chrome.nsColor
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.onCancel = { finish(nil) }
@@ -148,30 +142,32 @@ struct ColorPickerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-
+        VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 16) {
-                square
-                hueStrip
+                // What they set by hand, the fields beside them say and take.
+                square.accessibilityHidden(true)
+                hueStrip.accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 14) {
                     comparison
+                    Spacer(minLength: 0)
                     fields
                 }
-                .frame(width: 150)
-                VStack(spacing: 8) {
-                    Button { onOK(hsb.rgb) } label: { Text("OK").frame(maxWidth: .infinity) }
-                        .buttonStyle(PrimaryButtonStyle(theme: theme, height: 30))
-                        .keyboardShortcut(.defaultAction)
-                    Button(action: onCancel) { Text("Cancel").frame(maxWidth: .infinity) }
-                        .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30))
-                        .keyboardShortcut(.cancelAction)
-                }
-                .frame(width: 88)
+                .frame(width: 150, height: Self.squareSide)
             }
+            .padding(20)
+            Divider()
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Use Color") { onOK(hsb.rgb) }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 20)
-        .background(theme.chrome.color)
+        .fixedSize()
     }
 
     // MARK: - Square and strip
@@ -201,7 +197,6 @@ struct ColorPickerView: View {
             hsb.brightness = 1 - clamp(value.location.y / side)
             syncHex()
         })
-        .accessibilityLabel("Saturation and brightness")
     }
 
     /// Red at the top and bottom, through the spectrum, as in Photoshop.
@@ -226,31 +221,37 @@ struct ColorPickerView: View {
             hsb.hue = 1 - clamp(value.location.y / side)
             syncHex()
         })
-        .accessibilityLabel("Hue")
     }
 
     // MARK: - New and current
 
     private var comparison: some View {
         VStack(alignment: .center, spacing: 4) {
-            Text("new")
-                .font(SBFont.ui(11))
-                .foregroundStyle(theme.textMuted.color)
+            Text("New")
+                .font(.subheadline)
+                .foregroundStyle(theme.textSecondary.color)
             VStack(spacing: 0) {
                 Rectangle().fill(hsb.rgb.color).frame(height: 34)
                 // Photoshop's "current" swatch puts the old color back on click.
-                Rectangle().fill(start.color).frame(height: 34)
-                    .onTapGesture {
-                        hsb = HSBColor(start)
-                        syncHex()
-                    }
-                    .help("Back to the current color")
+                Button {
+                    hsb = HSBColor(start)
+                    syncHex()
+                } label: {
+                    Rectangle().fill(start.color).frame(height: 34)
+                }
+                .buttonStyle(.plain)
+                .help("Back to the current color")
+                .accessibilityLabel("Back to the current color")
             }
-            .frame(width: 70)
-            .overlay(Rectangle().strokeBorder(theme.border.color, lineWidth: 1))
-            Text("current")
-                .font(SBFont.ui(11))
-                .foregroundStyle(theme.textMuted.color)
+            .frame(width: 88)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(theme.border.color, lineWidth: 1)
+            }
+            Text("Current")
+                .font(.subheadline)
+                .foregroundStyle(theme.textSecondary.color)
         }
         .frame(maxWidth: .infinity)
     }
@@ -262,40 +263,40 @@ struct ColorPickerView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 6) {
-                    number("H", value: Int((hsb.hue * 360).rounded()), unit: "°", range: 0...360) {
+                    number("H", "Hue", value: Int((hsb.hue * 360).rounded()), unit: "°", range: 0...360) {
                         hsb.hue = Double($0) / 360
                     }
-                    number("S", value: Int((hsb.saturation * 100).rounded()), unit: "%", range: 0...100) {
+                    number("S", "Saturation", value: Int((hsb.saturation * 100).rounded()), unit: "%", range: 0...100) {
                         hsb.saturation = Double($0) / 100
                     }
-                    number("B", value: Int((hsb.brightness * 100).rounded()), unit: "%", range: 0...100) {
+                    number("B", "Brightness", value: Int((hsb.brightness * 100).rounded()), unit: "%", range: 0...100) {
                         hsb.brightness = Double($0) / 100
                     }
                 }
+                // Each column read down, not the two across.
+                .accessibilityElement(children: .contain)
                 VStack(spacing: 6) {
-                    number("R", value: Int((rgb.r * 255).rounded()), unit: "", range: 0...255) {
+                    number("R", "Red", value: Int((rgb.r * 255).rounded()), unit: "", range: 0...255) {
                         setRGB(RGB(r: Double($0) / 255, g: rgb.g, b: rgb.b))
                     }
-                    number("G", value: Int((rgb.g * 255).rounded()), unit: "", range: 0...255) {
+                    number("G", "Green", value: Int((rgb.g * 255).rounded()), unit: "", range: 0...255) {
                         setRGB(RGB(r: rgb.r, g: Double($0) / 255, b: rgb.b))
                     }
-                    number("B", value: Int((rgb.b * 255).rounded()), unit: "", range: 0...255) {
+                    number("B", "Blue", value: Int((rgb.b * 255).rounded()), unit: "", range: 0...255) {
                         setRGB(RGB(r: rgb.r, g: rgb.g, b: Double($0) / 255))
                     }
                 }
+                .accessibilityElement(children: .contain)
             }
             HStack(spacing: 6) {
                 Text("#")
-                    .font(SBFont.mono(12.5))
+                    .monospaced()
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 12, alignment: .trailing)
+                    .accessibilityHidden(true)
                 TextField("", text: $hexText)
-                    .textFieldStyle(.plain)
-                    .font(SBFont.mono(12.5))
-                    .foregroundStyle(theme.text.color)
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-                    .background(FieldBackground(theme: theme, cornerRadius: 5))
+                    .textFieldStyle(.roundedBorder)
+                    .monospaced()
                     .onSubmit(applyHex)
                     .onChange(of: hexText) { if hexText.count == 6 { applyHex() } }
                     .accessibilityLabel("Hex color")
@@ -304,29 +305,27 @@ struct ColorPickerView: View {
         }
     }
 
-    /// One labelled value, committed on Return or when focus leaves it.
-    private func number(_ label: String, value: Int, unit: String, range: ClosedRange<Int>,
+    /// One labelled value, committed on Return or when focus leaves it. The
+    /// letter is the usual one; two of them are B, so VoiceOver says the name.
+    private func number(_ letter: String, _ name: String, value: Int, unit: String, range: ClosedRange<Int>,
                         set: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 5) {
-            Text(label)
-                .font(SBFont.ui(12))
+            Text(letter)
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 12, alignment: .trailing)
+                .help(name)
+                .accessibilityHidden(true)
             TextField("", value: Binding(get: { value },
                                          set: { set(min(range.upperBound, max(range.lowerBound, $0))); syncHex() }),
                       format: .number.grouping(.never))
-                .textFieldStyle(.plain)
-                .font(SBFont.mono(12.5))
-                .foregroundStyle(theme.text.color)
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
                 .multilineTextAlignment(.trailing)
-                .padding(.horizontal, 6)
-                .frame(width: 42, height: 24)
-                .background(FieldBackground(theme: theme, cornerRadius: 5))
-                .accessibilityLabel(label)
+                .frame(width: 42)
+                .accessibilityLabel(name)
             Text(unit)
-                .font(SBFont.ui(11.5))
-                .foregroundStyle(theme.textMuted.color)
-                .frame(width: 10, alignment: .leading)
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 12, alignment: .leading)
         }
     }
 

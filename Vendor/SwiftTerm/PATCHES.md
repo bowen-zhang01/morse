@@ -170,6 +170,19 @@ stayed open, so the program got no hangup, and `SIGTERM` alone does not end an
 interactive zsh: every local terminal closed left its shell running, and every
 tab its descriptor.
 
+## LocalProcess: close the terminal without the main queue
+
+The `DispatchIO`'s cleanup handler closes the pseudo-terminal, and it ran on the
+main queue with everything else. ssh does not exit before all it has printed is
+read or its terminal closed, so quitting Termstead, which waits on the main
+thread for every ssh to go, kept them from going. The handler closes the number
+it was given and touches nothing else; it runs on a global queue.
+
+## fork: signals back to their defaults
+
+A signal that is ignored stays ignored in the program that is started. With
+Termstead under `nohup` that was the hangup, and every ssh went on after the app
+had been killed.
 
 ## dispatchCsi: a prefix makes another command
 

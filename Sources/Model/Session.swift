@@ -18,12 +18,6 @@ struct JumpHost: Identifiable, Hashable, Codable, Sendable {
             case .password: "Password"
             }
         }
-
-        /// For the segmented control on a hop's row, where "Same as session"
-        /// does not fit beside the reordering buttons.
-        var shortLabel: String {
-            self == .session ? "Session" : label
-        }
     }
 
     /// Saved with the session: it names the hop's Keychain entry, so a hop keeps

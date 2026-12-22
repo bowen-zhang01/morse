@@ -11,7 +11,7 @@ struct SessionTransferSheet: View {
             case .importFile(let id): "import:\(id ?? "top")"
             }
         }
-        var title: String { isExport ? "Export sessions" : "Import sessions" }
+        var title: String { isExport ? "Export Sessions" : "Import Sessions" }
         var isExport: Bool { if case .export = self { return true }; return false }
     }
     var mode: Mode
@@ -46,40 +46,33 @@ struct SessionTransferSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: mode.title,
-                subtitle: mode.isExport ? "Move your connections to another Mac, or keep a backup."
-                    : "Review the file before adding anything to your sidebar.", horizontalPadding: 24)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if mode.isExport { exportOptions } else { importOptions }
+        FormScaffold(width: 580, height: 560) {
+            Group {
+                if mode.isExport { exportOptions } else { importOptions }
+            }
+            .disabled(busy || result != nil)
+            if busy || problem != nil || result != nil {
+                Section {
                     if busy { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
-                    if let problem { Text(problem).font(SBFont.ui(12.5)).foregroundStyle(theme.ansiRed.color).textSelection(.enabled) }
-                    if let result { Text(result).font(SBFont.ui(13)).foregroundStyle(theme.text.color).textSelection(.enabled) }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 10) {
-                Spacer()
-                Button(result == nil ? "Cancel" : "Done") { close() }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 36, horizontalPadding: 16, fontSize: 13.5))
-                    .disabled(busy)
-                if result == nil {
-                    Button(mode.isExport ? "Export…" : "Import") {
-                        if mode.isExport { chooseDestination() } else { importSessions() }
+                    if let problem { FormProblem(problem) }
+                    if let result {
+                        Label(result, systemImage: "checkmark.circle.fill").textSelection(.enabled)
                     }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(PrimaryButtonStyle(theme: theme, height: 36, horizontalPadding: 18, fontSize: 13.5))
-                    .disabled(!ready)
                 }
             }
-            .padding(.horizontal, 24).padding(.vertical, 16)
-            .overlay(alignment: .top) { Divider1(theme.border) }
+        } actions: {
+            Spacer(minLength: 0)
+            Button(result == nil ? "Cancel" : "Done") { close() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(busy)
+            if result == nil {
+                Button(mode.isExport ? "Export…" : "Import") {
+                    if mode.isExport { chooseDestination() } else { importSessions() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!ready)
+            }
         }
-        .frame(width: 580, height: 620)
-        .background(theme.chrome.color)
         .background(TransferWorkGuard(isWorking: busy))
         .onAppear {
             switch mode {
@@ -88,94 +81,126 @@ struct SessionTransferSheet: View {
         }
     }
 
+    @ViewBuilder
     private var exportOptions: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            FormField(label: "Sessions") {
-                Picker("Sessions", selection: $groupID) {
-                    Text("All sessions").tag(String?.none)
-                    ForEach(store.groupOptions(), id: \.id) { group in
-                        Text(String(repeating: "  ", count: group.depth) + group.name).tag(Optional(group.id))
-                    }
-                }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-            }
-            InsetNote(text: "\(snapshot.sessions.count) sessions. Folder structure, colors, jump hosts and tunnels are included. Required jump-host sessions from other folders are included automatically.")
-            Toggle("Include saved passwords and key passphrases", isOn: $includePasswords)
-                .toggleStyle(.checkbox).tint(theme.accent.color)
-            if includePasswords {
-                passwordField("File password", text: $password)
-                passwordField("Confirm password", text: $confirmation)
-                if !confirmation.isEmpty && confirmation != password {
-                    Text("Passwords do not match.").font(SBFont.ui(12)).foregroundStyle(theme.ansiRed.color)
+        Section {
+            Picker("Sessions", selection: $groupID) {
+                Text("All Sessions").tag(String?.none)
+                Divider()
+                ForEach(store.groupOptions(), id: \.id) { group in
+                    Text(String(repeating: "    ", count: group.depth) + group.name).tag(Optional(group.id))
                 }
-                InsetNote(text: "The entire file will be encrypted. Keep its password: it cannot be recovered. macOS may ask you to allow access to saved passwords.")
-            } else {
-                InsetNote(text: "Saved passwords are excluded. On another Mac, enter them when connecting. The file contains server addresses and usernames.")
             }
-            InsetNote(text: "SSH private-key files, ssh config and local shared folders are not copied. Their paths are kept; check them on the destination Mac.")
+            ValueRow("In the file", Self.counted(snapshot.sessions.count, "session"))
+        } footer: {
+            FormNote("Folders, colors, jump hosts and tunnels are included, and sessions from other folders that serve as jump hosts. Private-key files, ssh config and shared folders are not copied: their paths are kept, so check them on the other Mac.")
         }
-        .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
-        .disabled(busy || result != nil)
+        Section {
+            Toggle("Include saved passwords and key passphrases", isOn: $includePasswords)
+            if includePasswords {
+                passwordRow("File password", text: $password)
+                passwordRow("Confirm password", text: $confirmation)
+                if !confirmation.isEmpty && confirmation != password { FormProblem("The passwords do not match.") }
+            }
+        } footer: {
+            FormNote(includePasswords
+                ? "The whole file is encrypted. Keep its password: it cannot be recovered. macOS may ask you to allow access to saved passwords."
+                : "Saved passwords are left out, and asked for on the other Mac when connecting. The file still has server addresses and user names in it.")
+        }
     }
 
+    @ViewBuilder
     private var importOptions: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            FormField(label: "Import into") {
-                Picker("Import into", selection: $groupID) {
-                    Text("Top level").tag(String?.none)
-                    ForEach(store.groupOptions(), id: \.id) { group in
-                        Text(store.groupPath(group.id).joined(separator: " / ")).tag(Optional(group.id))
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if groupID != nil {
-                Toggle("Keep folders from file", isOn: $keepFolders)
-                    .toggleStyle(.checkbox).tint(theme.accent.color)
-                InsetNote(text: keepFolders
-                    ? "Folders from the file will be added inside the selected group."
-                    : "All imported sessions will be added directly to the selected group.")
-            }
-            HStack {
-                Text(fileName.isEmpty ? "Choose a Termstead session file" : fileName)
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer()
+        Section {
+            LabeledContent {
                 Button("Choose File…", action: chooseSource)
-                    .buttonStyle(SecondaryButtonStyle(theme: theme, height: 30, horizontalPadding: 12, fontSize: 12.5))
+            } label: {
+                Text(fileName.isEmpty ? "File" : fileName).lineLimit(1).truncationMode(.middle)
+                if let contents {
+                    Text(Self.counted(contents.snapshot.sessions.count, "session") + ", "
+                         + Self.counted(contents.credentials.count, "saved password"))
+                        .foregroundStyle(theme.textSecondary.color)
+                }
             }
             if encrypted && contents == nil {
-                passwordField("File password", text: $password)
-                Button("Unlock", action: unlock).disabled(password.isEmpty)
+                FormRow(label: "File password") {
+                    SBTextField(text: $password, placeholder: "Required", label: "File password", isSecure: true)
+                    Button("Unlock", action: unlock).disabled(password.isEmpty)
+                }
             }
-            if let contents {
-                Text("\(contents.snapshot.sessions.count) supported sessions · \(contents.credentials.count) saved credentials")
-                    .font(SBFont.ui(13, .medium))
+        }
+        Section {
+            Picker("Import into", selection: $groupID) {
+                Text("Top Level").tag(String?.none)
+                Divider()
+                ForEach(store.groupOptions(), id: \.id) { group in
+                    Text(store.groupPath(group.id).joined(separator: " / ")).tag(Optional(group.id))
+                }
+            }
+            if groupID != nil {
+                Toggle(isOn: $keepFolders) {
+                    CaptionedLabel("Keep folders from file",
+                                   keepFolders ? "They are added inside the chosen group."
+                                               : "Every session is added to the chosen group itself.")
+                }
+            }
+            if contents != nil {
                 Picker("If a session already exists", selection: $conflict) {
                     ForEach(SessionTransfer.Conflict.allCases) { Text($0.label).tag($0) }
                 }
-                if let plan {
-                    InsetNote(text: "\(plan.added.count) will be added, \(plan.renamed.count) renamed, \(plan.skipped) skipped. Existing sessions and passwords are kept. Sessions depending on an unrelated skipped jump host are skipped too.")
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(plan.added.prefix(12)) { session in
-                            Text("\(session.id) · \(session.kind.label) · \(session.host)")
-                                .font(SBFont.ui(12)).lineLimit(1).truncationMode(.middle)
-                        }
-                        if plan.added.count > 12 { Text("…and \(plan.added.count - 12) more").font(SBFont.ui(12)) }
-                    }
-                } else {
-                    Text(planningProblem).font(SBFont.ui(12.5)).foregroundStyle(theme.ansiRed.color)
-                }
-                if contents.unsupportedCount > 0 {
-                    InsetNote(text: "\(contents.unsupportedCount) sessions use unsupported types (\(contents.unsupportedTypes.joined(separator: ", "))) and will be skipped. Their saved passwords will not be imported.")
-                }
-                if contents.snapshot.sessions.isEmpty {
-                    InsetNote(text: "There are no supported sessions to import in this version of Termstead.")
-                }
-                InsetNote(text: "Imported passwords are stored in this Mac’s Keychain. SSH key files and shared-folder paths may need updating. Import does not open any connections.")
             }
         }
-        .font(SBFont.ui(13)).foregroundStyle(theme.text.color)
-        .disabled(busy || result != nil)
+        if let contents { review(contents) } else { nothingToReview }
+    }
+
+    /// The place where the review will be, so that the first thing the form
+    /// says is that there is one.
+    private var nothingToReview: some View {
+        Section("What Will Change") {
+            EmptyNotice(encrypted ? "File Is Encrypted" : "No File Chosen", symbol: encrypted ? "lock.doc" : "doc",
+                        detail: encrypted
+                            ? "Enter its password to see what it adds."
+                            : "Choose a file exported from Termstead to see what it adds. Nothing changes until you import it.")
+            .frame(maxWidth: .infinity, minHeight: 220)
+        }
+    }
+
+    /// What pressing Import will do, before anything is added.
+    private func review(_ contents: SessionArchive.Contents) -> some View {
+        Section {
+            if let plan {
+                ValueRow("Added", plan.added.count.formatted())
+                ValueRow("Renamed", plan.renamed.count.formatted())
+                ValueRow("Skipped", plan.skipped.formatted())
+                ForEach(plan.added.prefix(12)) { session in
+                    LabeledContent {
+                        Text(session.host)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(theme.textSecondary.color)
+                    } label: {
+                        CaptionedLabel(session.id, session.kind.label).lineLimit(1)
+                    }
+                }
+                if plan.added.count > 12 { FormNote("And \(plan.added.count - 12) more.") }
+            } else {
+                FormProblem(planningProblem)
+            }
+            if contents.snapshot.sessions.isEmpty {
+                FormNote("There are no sessions in the file that this version of Termstead can import.")
+            }
+            if contents.unsupportedCount > 0 {
+                FormNote("Left out with their saved passwords: \(Self.counted(contents.unsupportedCount, "session")) of types this version does not know (\(contents.unsupportedTypes.joined(separator: ", "))).")
+            }
+        } header: {
+            Text("What Will Change")
+        } footer: {
+            FormNote("Existing sessions and passwords are kept. A session is also skipped if it needs a jump host that is. Imported passwords go into this Mac’s Keychain; key files and shared folders may need new paths. Nothing is connected.")
+        }
+    }
+
+    private static func counted(_ number: Int, _ noun: String) -> String {
+        number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
     }
 
     private var planningProblem: String {
@@ -188,11 +213,8 @@ struct SessionTransferSheet: View {
         catch { return error.localizedDescription }
     }
 
-    private func passwordField(_ label: String, text: Binding<String>) -> some View {
-        FormField(label: label) {
-            SBTextField(text: text, placeholder: label, font: SBFont.ui(13.5), isSecure: true)
-                .accessibilityLabel(label)
-        }
+    private func passwordRow(_ label: String, text: Binding<String>) -> some View {
+        FormRow(label: label) { SBTextField(text: text, placeholder: "Required", label: label, isSecure: true) }
     }
 
     private func chooseSource() {
@@ -250,7 +272,7 @@ struct SessionTransferSheet: View {
                         try SessionArchive.write(data, to: url)
                     }
                     self.password = ""; confirmation = ""
-                    result = "Exported \(snapshot.sessions.count) sessions to \(url.lastPathComponent)."
+                    result = "Exported \(Self.counted(snapshot.sessions.count, "session")) to \(url.lastPathComponent)."
                 } catch { problem = error.localizedDescription }
             }
         }
@@ -265,7 +287,8 @@ struct SessionTransferSheet: View {
                 let (plan, saved) = try await SessionTransfer.importSessions(contents, into: store, conflict: conflict,
                     destinationGroupID: groupID, keepFolders: keepFolders)
                 self.contents = nil; fileData = nil
-                result = "Imported \(plan.added.count) sessions and saved \(saved) credentials in Keychain. \(plan.skipped) existing or dependent sessions were skipped."
+                result = "Imported \(Self.counted(plan.added.count, "session")) and saved \(Self.counted(saved, "password")) to the Keychain."
+                    + (plan.skipped == 0 ? "" : " Skipped \(Self.counted(plan.skipped, "session")) already here, or that needed one left out.")
             } catch { problem = error.localizedDescription }
         }
     }

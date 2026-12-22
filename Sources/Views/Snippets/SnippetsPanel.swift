@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The sidebar's Snippets tab: commands to send to the tab in front with a
+/// The inspector's Snippets page: commands to send to the tab in front with a
 /// double-click — and, with broadcast input on, to every pane.
 struct SnippetsPanel: View {
     @Environment(\.theme) private var theme
@@ -33,54 +33,46 @@ struct SnippetsPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 2) {
-            Text(target.map { "To \($0)" } ?? "No tab to send to")
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textMuted.color)
+        HStack(spacing: 6) {
+            Text(target.map { "Sends to \($0)" } ?? "No terminal to send to")
+                .font(.subheadline)
+                .foregroundStyle(theme.textSecondary.color)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            Button { appState.route = .snippet(id: nil) } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.textSecondary.color)
+            Group {
+                // Beside the double-click, which nothing on screen gives away.
+                Button("Send Snippet", systemImage: "return") {
+                    if let selected { send(selected) }
+                }
+                .help("Send the selected snippet to the terminal")
+                .disabled(selected == nil || connectionStore.snippetTarget == nil)
+                Button("New Snippet…", systemImage: "plus") { appState.route = .snippet(id: nil) }
+                    .help("New Snippet")
             }
-            .buttonStyle(IconButtonStyle(theme: theme, size: CGSize(width: 24, height: 26)))
-            .help("New snippet")
-            .accessibilityLabel("New snippet")
+            .labelStyle(.iconOnly)
+            .buttonStyle(.accessoryBar)
         }
         .padding(.leading, 4)
     }
+
+    private var selected: Snippet? { snippets.snippets.first { $0.id == selection } }
 
     /// Where a double-click goes, as the header says it.
     private var target: String? {
         guard let tab = connectionStore.snippetTarget else { return nil }
         if connectionStore.isBroadcasting && connectionStore.canBroadcast {
             let panes = (0..<connectionStore.layout.paneCount).filter { connectionStore.receivesBroadcast(pane: $0) }.count
-            return "\(tab.title) and \(max(panes - 1, 0)) more panes"
+            return "\(tab.title) and \(max(panes - 1, 0)) more"
         }
         return tab.title
     }
 
     private var empty: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.badge.plus")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(theme.textFaint.color)
-            Text("No snippets yet")
-                .font(SBFont.ui(13, .medium))
-                .foregroundStyle(theme.text.color)
-            Text("Save the commands you type often, then double-click one to send it to the tab in front.")
-                .font(SBFont.ui(12))
-                .foregroundStyle(theme.textMuted.color)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
+        EmptyNotice("No Snippets", symbol: "text.badge.plus",
+                    detail: "Save the commands you type often. Double-click one to send it to the terminal in front.") {
             Button("New Snippet…") { appState.route = .snippet(id: nil) }
-                .buttonStyle(SecondaryButtonStyle(theme: theme, height: 28, fontSize: 12.5, filled: true))
-                .padding(.top, 4)
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var list: some View {
@@ -115,6 +107,9 @@ struct SnippetsPanel: View {
                 }
                 return true
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAction { selection = snippet.id }
+            .accessibilityAction(named: "Send") { send(snippet) }
             .contextMenu {
                 Button("Send") { send(snippet) }
                     .disabled(connectionStore.snippetTarget == nil)
@@ -136,35 +131,35 @@ private struct SnippetRow: View {
     var isSelected: Bool
     var theme: Theme
 
+    // Clicking a snippet leaves the keyboard where it is, in the terminal the
+    // snippet is for.
+    private var colors: Theme { isSelected ? theme.selectedRow(hasKeyboard: false) : theme }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(snippet.name)
-                    .font(SBFont.ui(12.5, .medium))
-                    .foregroundStyle(theme.text.color)
+                    .foregroundStyle(colors.text.color)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if !snippet.pressReturn {
                     // Left on the prompt, to finish by hand.
                     Image(systemName: "text.cursor")
-                        .font(.system(size: 10))
-                        .foregroundStyle(theme.textFaint.color)
+                        .imageScale(.small)
+                        .foregroundStyle(colors.textSecondary.color)
                         .help("Sent without Return")
                 }
             }
             Text(snippet.firstLine)
-                .font(SBFont.mono(11))
-                .foregroundStyle(theme.textMuted.color)
+                .font(.subheadline.monospaced())
+                .foregroundStyle(colors.textSecondary.color)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? theme.selected.color : Color.clear)
-        )
+        .modifier(RowSelection(isSelected: isSelected, hasKeyboard: false))
         .contentShape(Rectangle())
         .help(snippet.text)
     }

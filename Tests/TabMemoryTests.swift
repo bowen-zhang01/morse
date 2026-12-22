@@ -66,22 +66,22 @@ struct TabMemoryTests {
         #expect(tabs.fileConflictTabs.isEmpty)
     }
 
-    @Test func restoredTabsKeepWorkspaceSidebarOnLogin() async throws {
+    @Test func restoredTabsKeepWorkspaceInspectorOnLogin() async throws {
         let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
         let tabs = ConnectionStore()
         defer { tabs.closeAll() }
         let memory = TabMemory(tabs: [.init(local: true)], active: 0)
-        memory.reopen(in: tabs, sessions: sessions, preservesSidebar: true)
+        memory.reopen(in: tabs, sessions: sessions, preservesInspector: true)
         let tab = try #require(tabs.active)
-        #expect(tab.preservesSidebarOnLogin)
-        let suite = "sidebar-restore-\(UUID())"
+        #expect(tab.preservesInspectorOnLogin)
+        let suite = "inspector-restore-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        state.isSidebarHidden = true
+        state.isInspectorShown = false
         await state.showFiles(afterLoginOf: tab, in: tabs)
-        #expect(state.isSidebarHidden)
-        #expect(state.sidebarTab == .sessions)
+        #expect(!state.isInspectorShown)
+        #expect(state.inspectorTab == .status)
     }
 
     @Test func deletingTheActiveWorkspaceNeverBroadcastsToDefault() throws {

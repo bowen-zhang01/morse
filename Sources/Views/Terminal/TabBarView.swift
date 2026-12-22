@@ -56,40 +56,7 @@ struct TabBarView: View {
             // tabs scroll only when they truly do not fit.
             .layoutPriority(1)
 
-            Button {
-                // A new tab to somewhere new, in this pane. Another shell on a
-                // session already open is "Open in New Tab" in the sidebar's
-                // context menu.
-                connectionStore.focus(pane: pane)
-                appState.route = .quickConnect
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.textMuted.color)
-                    .frame(width: 38)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New tab")
-            .help("New tab")
-
-            // This Mac's shell, a click away, as MobaXterm's "Start local
-            // terminal" is: a context menu on + was found by nobody.
-            Button {
-                connectionStore.focus(pane: pane)
-                connectionStore.openLocalTerminal()
-            } label: {
-                Image(systemName: "apple.terminal")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.textMuted.color)
-                    .frame(width: 30)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New local terminal")
-            .help("New local terminal (⌥⌘T)")
+            newTabMenu
 
             Spacer(minLength: 0)
 
@@ -112,13 +79,34 @@ struct TabBarView: View {
                     .allowsHitTesting(false)
             }
         }
-        // The active tab is painted in the terminal colour so it reads as
-        // continuous with the transcript below. Without this clip that fill
-        // escapes upwards into the safe area under the titlebar — SwiftUI
-        // backgrounds bleed there — and hangs a black block over the window
-        // chrome. The strip above the tabs is painted by this view's own
-        // background, applied in `MainView`, which still bleeds and is meant to.
         .clipped()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tabs")
+    }
+
+    /// Both ways to a new tab, by name: this Mac's shell was once in a context
+    /// menu here, and found by nobody. Another shell on a session already open
+    /// is "Open in New Tab" in the sidebar's context menu.
+    private var newTabMenu: some View {
+        Menu {
+            Button("Connect to Address…", systemImage: "bolt") {
+                connectionStore.focus(pane: pane)
+                appState.route = .quickConnect
+            }
+            Button("New Local Terminal", systemImage: "apple.terminal") {
+                connectionStore.focus(pane: pane)
+                connectionStore.openLocalTerminal()
+            }
+        } label: {
+            Label("New Tab", systemImage: "plus")
+        }
+        .labelStyle(.iconOnly)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 34)
+        .frame(maxHeight: .infinity)
+        .help("New tab")
     }
 
     /// Leaves this pane out of broadcast input, or brings it back.
@@ -127,13 +115,12 @@ struct TabBarView: View {
         return Button { connectionStore.toggleBroadcast(pane: pane) } label: {
             Image(systemName: isIn ? "antenna.radiowaves.left.and.right"
                                    : "antenna.radiowaves.left.and.right.slash")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle((isIn ? theme.ansiYellow : theme.textFaint).color)
+                .foregroundStyle((isIn ? theme.warning : theme.textSecondary).color)
                 .frame(width: 34)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .help(isIn ? "This pane takes broadcast input. Click to leave it out."
                    : "This pane is left out of broadcast input. Click to include it.")
         .accessibilityLabel(isIn ? "Leave this pane out of broadcast input" : "Include this pane in broadcast input")
@@ -144,7 +131,6 @@ struct TabBarView: View {
             ForEach(tabs) { tab in
                 let isDragged = drag?.id == tab.id
                 tabView(tab, index: index)
-                    .overlay(alignment: .trailing) { Divider1(theme.border, vertical: true) }
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                         widths[tab.id] = frame.width
                         appState.tabFrames[tab.id] = frame
@@ -335,53 +321,38 @@ struct TabBarView: View {
 
     private func tabView(_ tab: Connection, index: SessionStore.SessionIndex) -> some View {
         let isActive = connectionStore.active(in: pane)?.id == tab.id
-        let isLoud = isActive && !isQuiet
-        let colorID = tab.sessionID.flatMap { index.colorID[$0] }
-        let groupColor = GroupColor.rgb(for: colorID)
-        let topLine: Color = if let groupColor {
-            isLoud ? groupColor.color : groupColor.halfStrength
-        } else {
-            isActive ? (isLoud ? theme.textMuted : theme.border).color : .clear
-        }
-        // A quick connection has no saved session, so no icon of its own.
-        let icon = tab.sessionID.flatMap { sessionStore.session($0)?.icon } ?? .terminal
-        let isLive = tab.state.isRunning
-        // Colour belongs to the group here, as in the sidebar: red and green
-        // are group colours too, so a red or green icon for closed and live
-        // read as a group. A closed tab is struck through and greyed instead;
-        // fading alone was read as a colour gone wrong.
-        let iconColor = isLive ? GroupColor.rgb(for: colorID, on: theme) ?? theme.textSecondary : theme.textMuted
-        let titleColor = isLive ? (isActive ? theme.text : theme.textSecondary) : theme.textMuted
+        let color = GroupColor.rgb(for: tab.sessionID.flatMap { index.colorID[$0] }, on: theme)
 
         return HStack(spacing: 2) {
             Button {
                 connectionStore.activeID = tab.id
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: icon.symbolName)
-                        .font(.system(size: 12))
-                        .foregroundStyle(iconColor.color)
-                        // SF Symbols differ in width; a fixed box keeps the
-                        // titles from shifting when an icon changes.
-                        .frame(width: 15, height: 15)
-                        .modifier(StruckThrough(isOn: !isLive, color: iconColor.color))
-                        .accessibilityLabel(isLive ? "Connected" : "Disconnected")
+                    MachineTile(symbol: tab.symbolName(for: tab.sessionID.flatMap(sessionStore.session)),
+                                color: color, status: tab.tileStatus, size: 16)
                     Text(tab.title)
-                        .font(SBFont.ui(12.5))
-                        .foregroundStyle(titleColor.color)
+                        .font(.callout)
+                        .foregroundStyle((isActive ? theme.text : theme.textSecondary).color)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         // Capped, so one long address does not take the strip;
                         // fixed, so a short title is not stretched to the cap.
                         .frame(maxWidth: Metrics.tabTitleMaxWidth, alignment: .leading)
                         .fixedSize()
+                    if tab.isLogging {
+                        Image(systemName: "record.circle")
+                            .font(.caption)
+                            .foregroundStyle(theme.danger.color)
+                            .accessibilityLabel("Logging")
+                    }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 6)
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
             .overlay {
                 TabInteraction(
                     onSelect: { connectionStore.activeID = tab.id },
@@ -394,25 +365,47 @@ struct TabBarView: View {
                     onDragEnd: endDrag)
             }
 
-            Button {
+            TabCloseButton {
                 appState.requestClose(tab.id, in: connectionStore,
                                       confirm: themeStore.confirmClosingConnection)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(theme.textMuted.color)
             }
-            .buttonStyle(IconButtonStyle(theme: theme, cornerRadius: 5))
-            .accessibilityLabel("Close tab")
         }
-        .padding(.leading, 4)
         .padding(.trailing, 6)
         .frame(maxHeight: .infinity)
-        .background(isActive ? theme.terminal.color : Color.clear)
-        .overlay(alignment: .top) {
-            Rectangle().fill(topLine).frame(height: isActive ? 3 : 2)
+        .background {
+            if isActive {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(theme.selectedStrong.color.opacity(isQuiet ? 0.45 : 1))
+            }
         }
+        .padding(.leading, 4)
+        .padding(.vertical, 4)
         .contextMenu { menu(for: tab) }
+    }
+}
+
+/// The × on a tab. Always there, not only under the pointer: a control that
+/// appears on hover is one a keyboard, a trackpad tap or VoiceOver never finds.
+private struct TabCloseButton: View {
+    @Environment(\.theme) private var theme
+    var action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle((hovered ? theme.text : theme.textSecondary).color)
+                .frame(width: 20, height: 20)
+                .background {
+                    if hovered { Circle().fill(theme.text.color.opacity(0.1)) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("Close tab")
+        .help("Close tab (⌘W)")
     }
 }
 
@@ -464,15 +457,11 @@ struct TabGhostLayer: View {
 
     private func ghost(_ tab: Connection, size: CGSize) -> some View {
         let colorID = tab.sessionID.flatMap { sessionStore.sessionIndex.colorID[$0] }
-        let icon = tab.sessionID.flatMap { sessionStore.session($0)?.icon } ?? .terminal
-        let iconColor = GroupColor.rgb(for: colorID, on: theme) ?? theme.textSecondary
         return HStack(spacing: 7) {
-            Image(systemName: icon.symbolName)
-                .font(.system(size: 12))
-                .foregroundStyle(iconColor.color)
-                .frame(width: 15, height: 15)
+            MachineTile(symbol: tab.symbolName(for: tab.sessionID.flatMap(sessionStore.session)),
+                        color: GroupColor.rgb(for: colorID, on: theme), status: tab.tileStatus, size: 16)
             Text(tab.title)
-                .font(SBFont.ui(12.5))
+                .font(.callout)
                 .foregroundStyle(theme.text.color)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -481,42 +470,8 @@ struct TabGhostLayer: View {
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .frame(width: size.width, height: size.height)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(theme.elevated.color))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(theme.borderStrong.color))
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-    }
-}
-
-/// A line through a closed tab's icon, the way macOS marks something switched
-/// off (`wifi.slash`, `mic.slash`). The icon is cut where the line crosses, so
-/// it reads on any background without knowing which.
-private struct StruckThrough: ViewModifier {
-    var isOn: Bool
-    var color: Color
-
-    func body(content: Content) -> some View {
-        if isOn {
-            content
-                .mask {
-                    ZStack {
-                        Rectangle()
-                        Slash().stroke(style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-                }
-                .overlay { Slash().stroke(color, style: StrokeStyle(lineWidth: 1.4, lineCap: .round)) }
-        } else {
-            content
-        }
-    }
-
-    private struct Slash: Shape {
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX + 1.5, y: rect.minY + 1.5))
-            path.addLine(to: CGPoint(x: rect.maxX - 1.5, y: rect.maxY - 1.5))
-            return path
-        }
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.elevated.color))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.borderStrong.color))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
     }
 }

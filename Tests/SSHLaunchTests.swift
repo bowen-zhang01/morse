@@ -27,7 +27,8 @@ struct SSHLaunchTests {
         #expect(!plan.config.contains("ProxyJump"))
         #expect(plan.arguments(configPath: "/tmp/c") == ["-F", "/tmp/c", "-o", "ServerAliveInterval=30",
                                                          "-o", "ServerAliveCountMax=2",
-                                                         "-o", "ClearAllForwardings=yes", "10.0.1.13"])
+                                                         "-o", "ClearAllForwardings=yes",
+                                                         "-o", "ForkAfterAuthentication=no", "10.0.1.13"])
     }
 
     @Test func userConfigIsIncludedAfterOurBlocks() throws {
@@ -227,7 +228,7 @@ struct SSHLaunchTests {
         #expect(plan.forwards.map(\.id) == web.forwards.map(\.id))
         #expect(plan.arguments(configPath: "/tmp/c") == [
             "-F", "/tmp/c", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
-            "-o", "ClearAllForwardings=yes", "10.0.1.13",
+            "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no", "10.0.1.13",
         ])
         #expect(!plan.config.contains("Forward"))
     }
@@ -308,7 +309,8 @@ struct SSHLaunchTests {
 /// The generated file checked by OpenSSH itself: `ssh -G` resolves the config
 /// for a host and prints it, without connecting to anything.
 struct SSHConfigAcceptedByOpenSSHTests {
-    private func resolve(_ plan: SSHLaunchPlan, host: String) throws -> [String: String] {
+    /// - Parameter host: `nil` for the target, as the terminal's ssh has it.
+    private func resolve(_ plan: SSHLaunchPlan, host: String?) throws -> [String: String] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-g-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -317,7 +319,8 @@ struct SSHConfigAcceptedByOpenSSHTests {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
-        process.arguments = ["-G", "-F", file.path, host]
+        process.arguments = ["-G"] + (host.map { ["-F", file.path, $0] }
+            ?? plan.arguments(configPath: file.path, controlPath: "/tmp/sb-1/cm"))
         let out = Pipe()
         process.standardOutput = out
         process.standardError = Pipe()
@@ -354,6 +357,31 @@ struct SSHConfigAcceptedByOpenSSHTests {
         #expect(first["port"] == "2222")
         #expect(first["identitiesonly"] == "yes")
         #expect(first["identityfile"]?.hasSuffix("/.ssh/hop key") == true)
+    }
+
+    /// Whatever the user's config says of sharing connections and of going to
+    /// the background: ssh ends with its tab, and so do those to the jump hosts.
+    @Test func noSSHStaysInTheBackground() throws {
+        var plan = try SSHLaunch.plan(for: Session(id: "db", user: "me", host: "db", port: 22, icon: .server,
+                                                   auth: .key, keyPath: "",
+                                                   jumps: [JumpHost(host: "bastion", auth: .key, keyPath: "")]),
+                                      sessions: [:])
+        plan.config += """
+
+            Host *
+              ControlMaster auto
+              ControlPath ~/.ssh/%C
+              ControlPersist 600
+
+            """
+        let hop = try resolve(plan, host: plan.hops[0].alias)
+        #expect(hop["controlmaster"] == "false")
+        plan.config += "  ForkAfterAuthentication yes\n"
+        let target = try resolve(plan, host: nil)
+        #expect(target["controlmaster"] == "auto")
+        #expect(target["controlpath"] == "/tmp/sb-1/cm")
+        #expect(target["controlpersist"] == "no")
+        #expect(target["forkafterauthentication"] == "no")
     }
 }
 
