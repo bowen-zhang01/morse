@@ -41,7 +41,7 @@ struct SnippetSheet: View {
             } header: {
                 Text("Commands")
             } footer: {
-                FormNote("Typed into the tab in front, line by line, as if you typed it. Use {{name}} in place of a shell argument: Termstead asks for its value and quotes it for you.")
+                FormNote("Typed into the tab in front, line by line, as if you typed it. Use {{name}} in place of a shell argument: \(appName) asks for its value and quotes it for you.")
             }
         } actions: {
             Spacer(minLength: 0)

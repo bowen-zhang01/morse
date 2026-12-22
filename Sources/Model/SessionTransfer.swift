@@ -28,7 +28,7 @@ extension KeychainStore: SessionSecretStore {
     func insertSecret(_ secret: String, account: String) throws {
         let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service, kSecAttrAccount as String: account,
-            kSecAttrLabel as String: "Termstead — \(account)", kSecValueData as String: Data(secret.utf8)]
+            kSecAttrLabel as String: "\(appName) — \(account)", kSecValueData as String: Data(secret.utf8)]
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw AccessError(status: status) }
     }

@@ -121,7 +121,7 @@ struct S3VersionsWindow: View {
             guard let storage, let folder = try? storage.resolve(path) else { return }
             let candidate = (storage.showsBuckets ? "/" + folder.bucket : "") + "/" + entry.key
             guard let target = try? storage.object(candidate), target.key.utf8.elementsEqual(entry.key.utf8) else {
-                failure = "Termstead cannot open this S3 key."
+                failure = "\(appName) cannot open this S3 key."
                 return
             }
             opened = candidate

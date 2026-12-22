@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds Termstead.app with the Command Line Tools alone: no Xcode, no XcodeGen.
+# Builds the app with the Command Line Tools alone: no Xcode, no XcodeGen.
 #
-#   scripts/build-local.sh            debug build into build/Termstead.app
+#   scripts/build-local.sh            debug build into build/Morse.app
 #   scripts/build-local.sh release    optimised build
 #
 # Remote desktops need two engines, linked against C libraries that are built
@@ -17,7 +17,8 @@ cd "$root"
 
 configuration="${1:-debug}"
 out="${TERMSTEAD_OUT:-$root/build}"
-app="$out/Termstead.app"
+app_name="$(sed -n 's/^ *APP_NAME: &name //p' project.yml)"
+app="$out/$app_name.app"
 bundle_id="${TERMSTEAD_BUNDLE_ID:-com.pavelkhorenyan.Termstead}"
 
 # From macOS 27 on SwiftUI's @State is a macro whose plugin ships with Xcode
@@ -44,7 +45,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # too, and macOS draws an app "built for 14" the old way, without Liquid Glass.
 sdk_version="$(/usr/libexec/PlistBuddy -c "Print :Version" "$sdk/SDKSettings.plist")"
 vtool -set-build-version macos "$target" "$sdk_version" -replace \
-      -output "$app/Contents/MacOS/Termstead" "$bin/Termstead" 2>/dev/null
+      -output "$app/Contents/MacOS/$app_name" "$bin/Termstead" 2>/dev/null
 
 flags=(-swift-version 6 -enable-upcoming-feature ExistentialAny -O
        -sdk "$sdk" -target "$(uname -m)-apple-macos$target")
@@ -73,6 +74,7 @@ wait %2
 fill_plist() { # <template> <name> <bundle id> <result>
   sed -e "s/\$(EXECUTABLE_NAME)/$2/" \
       -e "s/\$(PRODUCT_NAME)/$2/" \
+      -e "s/\$(APP_NAME)/$app_name/" \
       -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$3/" \
       -e "s/\$(MARKETING_VERSION)/$version/" \
       -e "s/\$(CURRENT_PROJECT_VERSION)/$build/" \
@@ -132,7 +134,7 @@ done
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 
 plist="$app/Contents/Info.plist"
-fill_plist Resources/Info.plist Termstead "$bundle_id" "$plist"
+fill_plist Resources/Info.plist "$app_name" "$bundle_id" "$plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$plist"
 
 sign "$app"

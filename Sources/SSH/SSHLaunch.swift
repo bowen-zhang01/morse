@@ -432,7 +432,7 @@ enum SSHLaunch {
             used.insert(all[index].alias)
         }
 
-        var lines = ["# Written by Termstead for one connection and deleted when it closes."]
+        var lines = ["# Written by \(appName) for one connection and deleted when it closes."]
         for (index, endpoint) in all.enumerated() {
             lines.append("")
             lines.append("Host \(endpoint.alias)")

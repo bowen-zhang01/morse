@@ -34,7 +34,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.pavelkhorenyan.termstead.sessions</string>
 			<key>UTTypeDescription</key>
-			<string>Termstead Sessions</string>
+			<string>$(APP_NAME) Sessions</string>
 			<key>UTTypeConformsTo</key>
 			<array><string>public.json</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -47,7 +47,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.pavelkhorenyan.termstead.sidebar-item</string>
 			<key>UTTypeDescription</key>
-			<string>Termstead sidebar item</string>
+			<string>$(APP_NAME) sidebar item</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -59,7 +59,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.pavelkhorenyan.termstead.remote-file-drag</string>
 			<key>UTTypeDescription</key>
-			<string>Termstead remote file drag</string>
+			<string>$(APP_NAME) remote file drag</string>
 			<key>UTTypeConformsTo</key>
 			<array><string>public.data</string></array>
 		</dict>

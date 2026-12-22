@@ -16,7 +16,7 @@ enum SessionArchive {
         var errorDescription: String? {
             switch self {
             case .invalid(let detail): "Invalid session file. \(detail)"
-            case .newerVersion: "This file needs a newer version of Termstead."
+            case .newerVersion: "This file needs a newer version of \(appName)."
             case .passwordRequired: "Enter the password used to encrypt this file."
             case .unlockFailed: "The password is incorrect or the encrypted file has been damaged."
             case .cryptoFailed: "The session file could not be encrypted."
@@ -121,7 +121,7 @@ enum SessionArchive {
         struct Header: Decodable { var format: String; var version: Int }
         guard let header = try? JSONDecoder().decode(Header.self, from: data),
               header.format == format || header.format == format + ".encrypted" else {
-            throw Problem.invalid("Choose a Termstead session export.")
+            throw Problem.invalid("Choose a \(appName) session export.")
         }
         guard header.version == version else { throw Problem.newerVersion }
         return header.format.hasSuffix(".encrypted")

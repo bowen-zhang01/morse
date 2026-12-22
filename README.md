@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/images/icon.png" alt="Termstead app icon" width="128">
+  <img src="docs/images/icon.png" alt="Morse app icon" width="128">
 </p>
 
-<h1 align="center">Termstead</h1>
+<h1 align="center">Morse</h1>
 
 <p align="center">
-  <a href="https://github.com/pkhorenyan/termstead/releases/latest"><img src="https://img.shields.io/badge/version-0.18.0-2F6FB5" alt="Version 0.18.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.18.0-2F6FB5" alt="Version 0.18.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-2F6FB5?logo=apple&logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-2F6FB5" alt="Universal: Apple Silicon and Intel">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
@@ -21,13 +21,14 @@
 </p>
 
 > [!NOTE]
-> This is a modified version of
+> Morse is a modified version of
 > [Termstead](https://github.com/pkhorenyan/termstead) by Pavel Khorenyan,
 > taken from 0.18.0 in December 2026. Its interface is laid out anew after
-> Apple's Human Interface Guidelines; [CHANGELOG.md](CHANGELOG.md) lists what
-> changed. There are no downloads of it: [build it](#build-from-source).
+> Apple's Human Interface Guidelines, and nothing stays connected once it is
+> closed; [CHANGELOG.md](CHANGELOG.md) lists what changed. There are no downloads
+> of it: [build it](#build-from-source).
 
-![Termstead with four servers open and the inspector beside them](docs/images/main-window.png)
+![Morse with four servers open and the inspector beside them](docs/images/main-window.png)
 
 ## Features
 
@@ -43,9 +44,9 @@
   color; drag tabs into any order, step through them with ⇧⌘[ and ⇧⌘], and
   right-click one to reconnect, duplicate or close the rest. When there are
   more than fit, the strip scrolls with the mouse wheel — and if you like,
-  the tabs open at quit connect again the next time Termstead starts.
+  the tabs open at quit connect again the next time Morse starts.
 - **Closed is disconnected.** Closing a tab ends its ssh at once, and with it
-  the way through its jump hosts. Closing the window quits Termstead, which ends
+  the way through its jump hosts. Closing the window quits Morse, which ends
   everything: other workspaces' tabs and port forwarding too. It asks first
   while something is connected.
 - **Split the window.** Two panes side by side or stacked, or four, from the
@@ -91,7 +92,7 @@
   one you have not seen before is asked about in the tab.
 - **Telnet** for switches, routers and older gear, in a tab like the rest,
   through your jump hosts if need be, with logs, snippets and broadcast input
-  — macOS ships no telnet of its own any more, so Termstead brings one.
+  — macOS ships no telnet of its own any more, so Morse brings one.
 - **VNC desktops in tabs**. Connect directly or through SSH jump
   hosts using a VNC password or Apple Remote Desktop credentials. The server's
   existing desktop fits the pane or scrolls at a chosen scale. Use View for
@@ -133,9 +134,9 @@
   if the connection drops. Optional macOS notifications report transfer errors
   or completed batches while the app is in the background. Each file panel has
   its own view mode, column widths and optional horizontal scrolling.
-  Before resuming an upload, Termstead checks that the partial file matches
+  Before resuming an upload, Morse checks that the partial file matches
   the start of the local file. If the server cannot calculate a checksum,
-  Termstead downloads the partial file to temporary storage for this check.
+  Morse downloads the partial file to temporary storage for this check.
 - **S3-compatible storage.** Choose **S3** in New Session and enter the HTTPS
   endpoint, signing region, access key ID and secret. Temporary credentials
   also need a session token. Secrets and tokens are stored in Keychain.
@@ -151,11 +152,11 @@
   Drag files or folders between the panels, filter by name, search subfolders,
   or copy an S3 URI. Double-click an object to open a working copy in its
   Mac app. When you save, choose **Replace** in the S3 panel to upload the
-  changes or **Keep Local** to keep them on your Mac. Termstead checks the
+  changes or **Keep Local** to keep them on your Mac. Morse checks the
   object's ETag before replacing it. Use the arrow to download to the Mac's
   panel or **Download to Downloads** to save directly to Downloads.
   For private endpoints, add **Jump hosts** in the S3 session. Use the
-  endpoint name as seen from the last SSH host. Termstead keeps the
+  endpoint name as seen from the last SSH host. Morse keeps the
   original host name for HTTPS and request signing.
 
   Select an object or folder and choose **File → Copy on S3** or
@@ -183,7 +184,7 @@
 
   Select S3 files or folders, right-click and choose **Copy Presigned URL**
   or **Copy Presigned URLs**. Choose 15 minutes, 1 hour, 24 hours or 7 days.
-  Termstead signs one download link per object locally and copies the links
+  Morse signs one download link per object locally and copies the links
   one per line. For folders, review the count before copying. The count
   includes hidden files in all subfolders. New objects added later are
   excluded. Anyone who has a link and can reach the endpoint
@@ -191,7 +192,7 @@
   credentials expire or access is revoked. Recipients need their own network
   access to private endpoints, including those you reach through a jump host.
 
-  Termstead automatically retries reads and individual upload parts up to
+  Morse automatically retries reads and individual upload parts up to
   twice after temporary failures. It respects Retry-After delays of up to
   30 seconds. Longer delays leave the retry to you. If the connection drops
   during deletion or the final upload request, check the destination before
@@ -202,12 +203,12 @@
   the object ETag. Uploads over 16 MiB use multipart transfers with part
   sizes that grow for large files. Closing the tab discards retry state.
 
-  Termstead checks a selected S3 file's ETag and size before deleting it.
+  Morse checks a selected S3 file's ETag and size before deleting it.
   When you delete an S3 folder, review the number of objects first.
-  This includes hidden files, nested folders and folder markers. Termstead
+  This includes hidden files, nested folders and folder markers. Morse
   only deletes keys in that list. It checks each object's ETag and size
   before deletion. If an object has changed or you stop the operation,
-  earlier deletions stay in effect. Termstead does not delete buckets
+  earlier deletions stay in effect. Morse does not delete buckets
   or purge older versions.
 - **Copy between file panels.** In S3 and SFTP, ⌘C remembers the selection
   while the source tab is open. ⌘V starts the copy. S3 copies objects
@@ -219,7 +220,7 @@
   the originals in place until you paste. Press Escape in the source file
   list to cancel a cut. With the remote list focused, ⌘⌫ or Delete asks
   for confirmation before deleting the selected items.
-  When a direct copy is unavailable, Termstead asks before streaming
+  When a direct copy is unavailable, Morse asks before streaming
   the data through your Mac in chunks.
   You can skip a conflicting name or keep both copies. Remote copies
   restart on retry. Completed S3 objects may remain after a folder transfer
@@ -231,9 +232,9 @@
   inspector turns to the files after SSH login. It can follow the terminal's current folder, including
   in a local shell. Drag files in to upload and out to download, or copy and
   paste files with Finder.
-- **Edit SFTP files in Mac apps.** Termstead uploads each save and retries
+- **Edit SFTP files in Mac apps.** Morse uploads each save and retries
   offline edits when the same tab reconnects. If the server copy changed,
-  Termstead keeps both versions. Find unsent SFTP and S3 edits, even after
+  Morse keeps both versions. Find unsent SFTP and S3 edits, even after
   closing the tab, under **File → Show Local Edits in Finder**.
 - **Import from `~/.ssh/config`** — your existing hosts become sessions in one
   click.
@@ -268,7 +269,7 @@
 
 ## Install
 
-Termstead needs **macOS 14 Sonoma or later**, on Apple silicon or Intel.
+Morse needs **macOS 14 Sonoma or later**, on Apple silicon or Intel.
 This version comes as source only: see [Build from source](#build-from-source).
 The Homebrew cask and the downloads of the
 [original](https://github.com/pkhorenyan/termstead) install the original.
@@ -278,7 +279,7 @@ with the original. New versions of that come in by merging its `main`.
 
 ## Security and privacy
 
-- Termstead has **no SSH code of its own**. Connections, keys, host
+- Morse has **no SSH code of its own**. Connections, keys, host
   verification and encryption are all OpenSSH's, as shipped with macOS.
 - Passwords and passphrases are kept in your **login Keychain**. A password is
   handed to ssh only for the exact `user@host` it was saved for, and each saved
@@ -300,7 +301,7 @@ with the original. New versions of that come in by merging its `main`.
   Its files and load are not shown then, and SFTP sessions, port forwarding, and
   desktops or Telnet through it are refused.
 - Remote desktops are drawn by **FreeRDP in a process of its own**: a crash
-  in it ends the remote desktops, not Termstead or its ssh sessions. A
+  in it ends the remote desktops, not Morse or its ssh sessions. A
   shared Mac folder is the only one a remote desktop sees. A
   server that offers no TLS, and so cannot prove who it is, is not logged in
   to. Your clipboard reaches a remote desktop only while you are typing in it.
@@ -321,13 +322,13 @@ with the original. New versions of that come in by merging its `main`.
   the inspector. SSH credentials are
   separate from VNC credentials; file copies stage locally until the app quits.
   Edit commands use Command on a remote Mac and Control
-  on Windows/Linux; Termstead shortcuts stay local. Fast reduces colors;
+  on Windows/Linux; Morse shortcuts stay local. Fast reduces colors;
   Balanced and Sharp preserve full color. No profile uses lossy JPEG.
 - Terminal session logs are written only when you ask, to a folder you choose
-  (`~/Documents/Termstead Logs` at first), readable only by you.
+  (`~/Documents/Morse Logs` at first), readable only by you.
 - Sessions and snippets are stored in `~/Library/Application Support/Termstead/`
-  (`sessions.json`, `snippets.json`). Nothing is sent anywhere: no accounts,
-  no analytics.
+  (`sessions.json`, `snippets.json`), where the original keeps them too: do not
+  run both at once. Nothing is sent anywhere: no accounts, no analytics.
 
 ## Keyboard shortcuts
 
@@ -383,7 +384,7 @@ it is built on:
 
 ```sh
 scripts/build-local.sh release
-open build/Termstead.app
+open build/Morse.app
 ```
 
 **With Xcode**, for Apple silicon and Intel:
@@ -393,7 +394,7 @@ brew install xcodegen
 xcodegen generate
 xcodebuild -project Termstead.xcodeproj -scheme Termstead -configuration Release \
   -derivedDataPath build build
-open build/Build/Products/Release/Termstead.app
+open build/Build/Products/Release/Morse.app
 ```
 
 Architecture, tests and development notes are in [CLAUDE.md](CLAUDE.md).
@@ -402,15 +403,15 @@ Architecture, tests and development notes are in [CLAUDE.md](CLAUDE.md).
 
 Copyright © 2026 Pavel Khorenyan.
 
-Termstead is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version. It is distributed in the hope that it will be useful, but without any
-warranty; see the [LICENSE](LICENSE) for details.
+Morse, like Termstead, is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. It is distributed in the hope that it will be useful, but without
+any warranty; see the [LICENSE](LICENSE) for details.
 
-The Termstead name and the app icon are not covered by that license. Forks are
-welcome, under a name and an icon of their own, so that nobody mistakes them for
-this app.
+The Termstead name and icon are not covered by that license, and stay with the
+original. It welcomes forks under a name and an icon of their own, so that nobody
+mistakes them for it; this one has both.
 
 It includes [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de
 Icaza (MIT), vendored with small patches,

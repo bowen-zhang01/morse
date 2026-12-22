@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 //
 // Builds the app with the Command Line Tools alone, no Xcode: `scripts/build-local.sh`
-// runs this and wraps the result in Termstead.app. `project.yml` stays the way
+// runs this and wraps the result in an app bundle. `project.yml` stays the way
 // to build with Xcode; the two list the same sources.
 //
 // Left out here: Sparkle (see AppUpdater), and the RDP and VNC engines, which are

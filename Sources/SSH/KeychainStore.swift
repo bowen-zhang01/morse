@@ -48,7 +48,7 @@ struct KeychainStore: Sendable {
 
         var item = query(account)
         item[kSecValueData as String] = data
-        item[kSecAttrLabel as String] = "Termstead — \(account)"
+        item[kSecAttrLabel as String] = "\(appName) — \(account)"
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 

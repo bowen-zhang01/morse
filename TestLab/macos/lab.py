@@ -171,7 +171,7 @@ def profile():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('action', choices=['fetch', 'up', 'open', 'status', 'down'])
-    parser.add_argument("--open", dest="open_when_ready", action="store_true", help="open Termstead once up completes")
+    parser.add_argument("--open", dest="open_when_ready", action="store_true", help="open the app once up completes")
     args = parser.parse_args()
     action = args.action
     ROOT.mkdir(parents=True, exist_ok=True); ROOT.chmod(0o700)
@@ -185,12 +185,12 @@ def main():
     elif action == 'up':
         up()
         if args.open_when_ready:
-            run(['/usr/bin/open', '-n', REPO / 'build/Build/Products/Release/Termstead.app', '--args',
+            run(['/usr/bin/open', '-n', REPO / 'build/Build/Products/Release/Morse.app', '--args',
                  '-sb-store', ROOT / 'sessions.json', '-sb-connect', 'macos-vnc-test', '-files.showAfterLogin', 'NO'])
     elif action == 'open':
         if not listening(): raise SystemExit('The macOS VNC lab is not running. Run lab.py up first.')
         profile()
-        app = REPO / 'build/Build/Products/Release/Termstead.app'
+        app = REPO / 'build/Build/Products/Release/Morse.app'
         run(['/usr/bin/open', '-n', app, '--args', '-sb-store', ROOT / 'sessions.json',
              '-sb-connect', 'macos-vnc-test', '-files.showAfterLogin', 'NO'])
     elif action == 'status':

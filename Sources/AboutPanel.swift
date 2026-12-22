@@ -1,10 +1,10 @@
 import AppKit
 
-/// The standard About panel, with the program's website and its source
-/// under the version — the panel itself has no place for a link.
+/// The standard About panel, with the program's source and the app it is made
+/// from under the version — the panel itself has no place for a link.
 enum AboutPanel {
-    static let website = URL(string: "https://khorenyan.com/termstead/")!
-    static let source = URL(string: "https://github.com/pkhorenyan/termstead")!
+    static let source = URL(string: "https://github.com/bowen-zhang01/termstead")!
+    static let original = URL(string: "https://github.com/pkhorenyan/termstead")!
 
     @MainActor
     static func show() {
@@ -29,9 +29,9 @@ enum AboutPanel {
                 .font: font, .link: url, .paragraphStyle: paragraph,
             ]))
         }
-        line("Website: ", website, "khorenyan.com/termstead")
+        line("Source: ", source, "github.com/bowen-zhang01/termstead")
         text.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: paragraph]))
-        line("Source: ", source, "github.com/pkhorenyan/termstead")
+        line("Based on ", original, "Termstead by Pavel Khorenyan")
         return text
     }
 }

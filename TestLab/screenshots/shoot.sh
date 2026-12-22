@@ -27,7 +27,7 @@
 # lab-rdp-via-bastion once.
 set -e
 cd "$(dirname "$0")"
-APP=../../build/Build/Products/Release/Termstead.app
+APP=../../build/Build/Products/Release/Morse.app
 
 put() { docker exec -i "$1" sh -c "mkdir -p /tmp/demo && cat > /tmp/demo/$2" < "$2"; }
 

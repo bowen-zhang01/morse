@@ -112,7 +112,7 @@ final class AppState {
     /// Set when ⌘K should move focus into the quick-connect field.
     var quickConnectFocusToken: Int = 0
 
-    /// Development hook: `open Termstead.app --args -sb-route newSession` lands
+    /// Development hook: `open Morse.app --args -sb-route newSession` lands
     /// straight on a screen that otherwise needs clicking to reach. Reads the
     /// argument domain, so no parsing is needed.
     func applyLaunchRoute() -> String? {

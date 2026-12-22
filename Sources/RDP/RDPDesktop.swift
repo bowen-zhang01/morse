@@ -352,7 +352,7 @@ final class RDPDesktop {
         // FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED: what a server that
         // offers only legacy RDP security, refused by the engine, ends in.
         case 0x0002_000C:
-            "The server and Termstead found no secure way to connect. Most likely the server offers only the old RDP security, which cannot show that it is the server you mean, so Termstead does not log in to it."
+            "The server and \(appName) found no secure way to connect. Most likely the server offers only the old RDP security, which cannot show that it is the server you mean, so \(appName) does not log in to it."
         default: reason.isEmpty ? "The session ended." : reason
         }
     }

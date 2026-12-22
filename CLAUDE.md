@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Everything about developing Termstead: architecture, commands, conventions,
+Everything about developing Morse: architecture, commands, conventions,
 design decisions and the traps that have already cost time. `README.md` is for
 people who use the app; keep development material here, not there.
 
@@ -26,11 +26,12 @@ the system's type and colors by itself.
 "Pavel" below is upstream's author. Where a rule is about what he asked for, it
 is why upstream works that way; where one speaks of him as the person the work
 is for, read: this fork's owner. Upstream asks forks to use a name and an icon
-of their own, so change both before publishing a build.
+of their own, hence Morse. Much of this file says Termstead still, as the code
+does (see "Names").
 
 ## What this is
 
-Termstead is a native macOS SSH client — a MobaXterm replacement. A tab is the system
+Morse is a native macOS SSH client — a MobaXterm replacement. A tab is the system
 `/usr/bin/ssh` in a pseudo-terminal, drawn by SwiftTerm. The session tree is
 saved to `~/Library/Application Support/Termstead/sessions.json`, secrets live
 in the login Keychain, and `termstead-askpass` hands them to ssh. There is no
@@ -38,22 +39,26 @@ SSH code of our own: everything ssh can do (agent, config, known_hosts,
 ProxyJump) comes from OpenSSH, and `SSHLaunch` only writes the config it runs
 with.
 
-**Names.** The app was developed as "Shellbox"; that name survives only in
-the private pre-release history. Everything says Termstead: the bundle, the
-bundle id `com.pavelkhorenyan.Termstead` (and with it the UserDefaults domain),
-the Keychain service of the same name, the Application Support folder,
-`termstead-askpass`, the Xcode project, targets and Swift module. **The data
-identifiers are fixed from the first release** — renaming any of them loses
-users' sessions, settings or saved passwords. Development launch flags keep
-their short `-sb-` prefix. The Help menu has no items of its own — there is no
-help book — only macOS's menu search.
+**Names.** A person only ever reads Morse: the bundle and its executable, the
+menus, what a window says, the files the app names. That name is written in one
+place, `APP_NAME` in `project.yml`; the scripts take it from there, and the code
+from the bundle (`appName`). Everything else goes on saying Termstead: the bundle
+id `com.pavelkhorenyan.Termstead` (and with it the UserDefaults domain), the
+Keychain service of the same name, the Application Support folder, `.termstead`
+files, `termstead-askpass`, the engines, the Xcode project, targets and Swift
+module. **The data identifiers are fixed from the first release** — renaming any
+of them loses users' sessions, settings or saved passwords — and the rest spares
+every merge from upstream a conflict. Upstream's new texts do say "Termstead":
+`AppNameTests` names each line that has to say `appName`. Development launch
+flags keep their short `-sb-` prefix. The Help menu has no items of its own —
+there is no help book — only macOS's menu search.
 
 ## Build and run
 
 Without Xcode, with the Command Line Tools and their macOS 26 SDK:
 
 ```sh
-scripts/build-local.sh release          # build/Termstead.app, engines included
+scripts/build-local.sh release          # build/Morse.app, engines included
 scripts/test-local.sh                   # every suite; or name some
 ```
 
@@ -72,7 +77,7 @@ brew install xcodegen                   # once
 xcodegen generate                       # after adding, renaming or deleting a file
 xcodebuild -project Termstead.xcodeproj -scheme Termstead \
            -configuration Release -derivedDataPath build build
-open build/Build/Products/Release/Termstead.app
+open build/Build/Products/Release/Morse.app
 ```
 
 - **SwiftTerm is vendored** in `Vendor/SwiftTerm` — 1.11.2, the library
@@ -104,13 +109,13 @@ open build/Build/Products/Release/Termstead.app
 - Hand Pavel the **Release** build. Debug is materially slower for interaction
   work (drag start measured 105 ms in Debug against 67 ms in Release).
 - **Launch it for him with the sample data**: quit the running copy, then
-  `open build/Build/Products/Release/Termstead.app --args -sb-sample YES`. He
+  `open build/Build/Products/Release/Morse.app --args -sb-sample YES`. He
   asked for every fresh build to come with something to experiment on. The
   sample tree is in memory only and never touches his real `sessions.json`.
 
 ### Debug routes
 
-`open build/Build/Products/Release/Termstead.app --args -sb-route <name>` lands
+`open build/Build/Products/Release/Morse.app --args -sb-route <name>` lands
 straight on a screen: `newSession`, `newGroup`, `sessionSettings` and
 `portForwarding` (with `-sb-session <name>`), `groupSettings` (with `-sb-group <id>`), `quickConnect`,
 `empty`, `appearance`.
@@ -481,8 +486,10 @@ scripts/release.sh 0.2.0
 | `Sources/AppState.swift` | Route (which form is up), the side columns and the inspector's page, the welcome page's address, `DevelopmentLaunch` |
 | `Sources/AppUpdater.swift` | Sparkle: the daily check and "Check for Updates…", once there is a feed |
 | `Package.swift`, `scripts/build-local.sh`, `scripts/test-local.sh` | Building and testing without Xcode |
-| `Sources/AboutPanel.swift` | The standard About panel, with links to the website and the source |
+| `Sources/AppName.swift` | `appName`, what the app is called wherever a person reads it |
+| `Sources/AboutPanel.swift` | The standard About panel, with links to the source and to the original |
 | `scripts/release.sh` | Builds a signed, notarized release with its appcast and cask |
+| `scripts/make-icon.swift` | Makes every size of the app icon, and the README's, from one picture |
 | `Sources/Model/` | `SessionStore` (the tree and all editing), `Snippet` and `SnippetStore` (`snippets.json`), `Session`, `SessionGroup`, `TreeNode`, row models, drag payloads, sample data, `SessionPersistence`/`SessionStorage` |
 | `Sources/SSH/` | `SSHLaunch` (session → ssh_config), `Connection` (one tab: process + terminal view), `ChannelRequests` (what is asked of the server beside the terminal, and what a refusal does), `SessionLog` (a tab's output to a file), `NetworkWatch` (whether there is a network, for reconnecting), `ConnectionStore` (the tabs) and `ConnectionStore+Forwarding` (port forwarding: the tunnel connections and each tunnel's state), `TabMemory` (the tabs to reopen at launch), `ServerLoad` (the inspector's CPU, memory, disk and network: the remote script, its parser and `ServerLoadWatch`), `KeychainStore`, `AskpassServer` + `AskpassMatcher`, keyword highlighting, `~/.ssh/config` import |
 | `Sources/SFTP/` | `FileSource` (what the Files page browses) with `LocalFiles` (this Mac, for a local terminal), `SFTPClient` (`sftp -b` over the tab's connection master), the `ls -la` parser, `FileBrowser` (the Files page's state per tab, transfers, open-and-edit) |
@@ -1294,7 +1301,8 @@ These have each cost real time. They are not hypothetical.
   lands on a light plate in the Dock. `AppIcon.appiconset` is full bleed, square.
   The README's `docs/images/icon.png` is not: nothing rounds it on GitHub, so
   it is the artwork clipped to a rounded square, 256 px with a 57 px radius
-  and transparent corners, as macOS shows the icon.
+  and transparent corners, as macOS shows the icon. To change the icon, run
+  `scripts/make-icon.swift` on one picture: it makes every size of both.
 - **Let macOS render the Dock icon, including development launches.** Setting
   `NSApp.applicationIconImage` to the full-bleed `AppIcon.icns` bypasses the
   system's normal icon treatment: the Dock shows a square tile with hard

@@ -108,7 +108,7 @@ struct S3DeletionSheet: View {
                     Text("Files  \(request.count - request.markers)     Folder markers  \(request.markers)")
                         .foregroundStyle(theme.textSecondary.color)
                 }
-                Text("This includes hidden files and all subfolders. Termstead can’t undo this action.")
+                Text("This includes hidden files and all subfolders. \(appName) can’t undo this action.")
                     .fixedSize(horizontal: false, vertical: true)
             case .deleting, .finished:
                 ProgressView("Deleted \(request.removed) of \(request.count)",

@@ -181,7 +181,7 @@ final class SessionLog: @unchecked Sendable {
         url = candidate
         handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         let started = DateFormatter.localizedString(from: now, dateStyle: .long, timeStyle: .medium)
-        write(["Termstead log — \(title) (\(address)) — \(started)", ""])
+        write(["\(appName) log — \(title) (\(address)) — \(started)", ""])
     }
 
     func append(_ bytes: [UInt8]) {

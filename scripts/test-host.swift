@@ -20,6 +20,9 @@ import Testing
             Task.detached {
                 // The first window is up and laid out by then.
                 try? await Task.sleep(for: .milliseconds(600))
+                // It is on the screen of whoever runs the tests, where it would
+                // pass for a window of their own app.
+                await MainActor.run { NSApp.windows.forEach { $0.title = "Tests (测试)" } }
                 await Testing.__swiftPMEntryPoint() as Never
             }
         }

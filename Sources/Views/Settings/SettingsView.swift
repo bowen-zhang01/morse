@@ -62,7 +62,7 @@ private struct GeneralSettings: View {
             Section("Startup") {
                 Toggle(isOn: $themeStore.reopenTabsAtLaunch) {
                     CaptionedLabel("Reopen tabs at launch",
-                                 "The tabs open when Termstead quits connect again the next time it starts.")
+                                 "The tabs open when \(appName) quits connect again the next time it starts.")
                 }
             }
             Section("Connections") {
@@ -325,7 +325,7 @@ private struct FileSettings: View {
                 Picker(selection: $themeStore.transferNotifications) {
                     ForEach(TransferNotifications.Mode.allCases) { Text($0.label).tag($0) }
                 } label: {
-                    CaptionedLabel("File transfers", "One notification per batch, while Termstead is in the background.")
+                    CaptionedLabel("File transfers", "One notification per batch, while \(appName) is in the background.")
                 }
                 .onChange(of: themeStore.transferNotifications) { _, mode in
                     if mode != .off { Task { await TransferNotifications.shared.requestAuthorization() } }
@@ -349,7 +349,7 @@ private struct FileSettings: View {
             } label: {
                 CaptionedLabel("macOS permission", notifications.authorizationError
                              ?? (notifications.authorization == .denied
-                                 ? "Allow Termstead in System Settings → Notifications."
+                                 ? "Allow \(appName) in System Settings → Notifications."
                                  : "Allow macOS to show transfer notifications."))
             }
         }

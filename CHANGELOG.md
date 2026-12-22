@@ -1,6 +1,7 @@
 # Changelog
 
-All notable changes to Termstead are recorded here.
+All notable changes to Morse are recorded here. Up to 0.18.0 they are those of
+[Termstead](https://github.com/pkhorenyan/termstead), which it is made from.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,8 +10,8 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 The interface is laid out anew after Apple's Human Interface Guidelines, nothing
 stays connected behind a tab or a window that is closed, and a server's
-connection can be kept to its terminal. Otherwise how Termstead connects, and
-what it can do once connected, has not changed.
+connection can be kept to its terminal. Otherwise how the app connects, and what
+it can do once connected, has not changed.
 
 ### Added
 
@@ -33,6 +34,10 @@ what it can do once connected, has not changed.
 
 ### Changed
 
+- The app is called Morse and has an icon of its own, as Termstead asks of forks.
+  Sessions, settings and saved passwords stay where they were, and `.termstead`
+  files are still what sessions are exported to. New logs go to
+  `~/Documents/Morse Logs` unless another folder is chosen.
 - Sidebar, tabs, forms and Settings use macOS's own colors, type and controls,
   with your accent color, and Liquid Glass from macOS 26 on. The eight color
   schemes are the terminal's alone now. The choice made before is kept as the
@@ -45,7 +50,7 @@ what it can do once connected, has not changed.
 - Session settings are one column of short sections: the address, how to log
   in, then the rest. Return connects a new session; in a saved one it only
   saves. A name already taken is said beside the field.
-- Closing the window quits Termstead, and asks first while something is
+- Closing the window quits the app, and asks first while something is
   connected. The app used to go on without a window, and so did every
   connection.
 - A selected session, group, file or folder is in your accent color while its

@@ -83,7 +83,7 @@ enum SBFont {
         let expected = [MonoWeight.regular, .bold].map(\.postScriptName) + ["SymbolsNFM"]
         let missing = expected.filter { NSFont(name: $0, size: 12) == nil }
         if !missing.isEmpty {
-            print("[Termstead] bundled fonts failed to register: \(missing.joined(separator: ", "))")
+            print("[\(appName)] bundled fonts failed to register: \(missing.joined(separator: ", "))")
         }
     }
 }

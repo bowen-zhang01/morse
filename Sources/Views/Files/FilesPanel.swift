@@ -351,7 +351,7 @@ struct FileBrowserView: View {
         } message: { files in
             let includesFolders = files.contains { $0.kind == .directory }
             if browser.isS3 {
-                Text("Delete the selected objects from \(title)? Termstead can’t undo this action.")
+                Text("Delete the selected objects from \(title)? \(appName) can’t undo this action.")
             } else if browser.isLocal {
                 Text(includesFolders
                      ? "The selected items, including the contents of any folders, will be moved to the Trash."

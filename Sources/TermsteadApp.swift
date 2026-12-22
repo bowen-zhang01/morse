@@ -28,7 +28,7 @@ struct TermsteadApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Termstead") {
+        WindowGroup(appName) {
             MainView()
                 .background(SessionAutosave(storage: storage))
                 .onAppear {
@@ -93,9 +93,9 @@ struct TermsteadApp: App {
 
     @CommandsBuilder
     private var commands: some Commands {
-        // The stock item, with the website and the source added to the panel.
+        // The stock item, with the source and the original added to the panel.
         CommandGroup(replacing: .appInfo) {
-            Button("About Termstead") { AboutPanel.show() }
+            Button("About \(appName)") { AboutPanel.show() }
         }
         CommandGroup(after: .appInfo) {
             if AppUpdater.isAvailable {
@@ -546,7 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let live = connectionStore.liveCount
         guard live > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = isClosingWindow ? "Close the window and quit Termstead?" : "Quit Termstead?"
+        alert.messageText = isClosingWindow ? "Close the window and quit \(appName)?" : "Quit \(appName)?"
         alert.informativeText = live == 1
             ? "A connection is still open. Quitting ends it."
             : "\(live) connections are still open. Quitting ends them."

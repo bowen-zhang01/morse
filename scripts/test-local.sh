@@ -17,6 +17,7 @@ sdk="${TERMSTEAD_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk}"
 testing=/Library/Developer/CommandLineTools/Library/Developer
 work="$root/build/tests"
 logs="$work/logs"
+app_name="$(sed -n 's/^ *APP_NAME: &name //p' project.yml)"
 
 # The settings of the copies, so that every run starts as a first launch does,
 # and those of single tests. Removing them leaves an empty file of each among the
@@ -41,11 +42,11 @@ swiftc -parse-as-library -sdk "$sdk" -target "$(uname -m)-apple-macos14.0" -F "$
        -o "$work/host" scripts/test-host.swift
 
 for n in $(seq "$jobs"); do
-  copy="$work/$n/Termstead.app"
+  copy="$work/$n/$app_name.app"
   rm -rf "$copy"
   mkdir -p "$work/$n"
-  cp -cR "$work/Termstead.app" "$copy"
-  cp "$work/host" "$copy/Contents/MacOS/Termstead"
+  cp -cR "$work/$app_name.app" "$copy"
+  cp "$work/host" "$copy/Contents/MacOS/$app_name"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.termstead.tests$n" \
                           -c "Add :LSUIElement bool true" "$copy/Contents/Info.plist"
   codesign --force --sign - "$copy" 2>/dev/null
@@ -57,7 +58,7 @@ if command -v timeout >/dev/null; then limit=(timeout -k 5 150); fi
 run() { # <copy> <arguments…>
   local copy="$1"; shift
   TEST_BUNDLE="$bundle" XCTestBundlePath="$bundle" ${limit[@]+"${limit[@]}"} \
-    "$work/$copy/Termstead.app/Contents/MacOS/Termstead" --testing-library swift-testing "$@" </dev/null 2>&1
+    "$work/$copy/$app_name.app/Contents/MacOS/$app_name" --testing-library swift-testing "$@" </dev/null 2>&1
 }
 
 rm -rf "$logs" "$work/taken"

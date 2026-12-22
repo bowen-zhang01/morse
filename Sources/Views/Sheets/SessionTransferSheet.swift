@@ -160,7 +160,7 @@ struct SessionTransferSheet: View {
             EmptyNotice(encrypted ? "File Is Encrypted" : "No File Chosen", symbol: encrypted ? "lock.doc" : "doc",
                         detail: encrypted
                             ? "Enter its password to see what it adds."
-                            : "Choose a file exported from Termstead to see what it adds. Nothing changes until you import it.")
+                            : "Choose a file exported from \(appName) to see what it adds. Nothing changes until you import it.")
             .frame(maxWidth: .infinity, minHeight: 220)
         }
     }
@@ -187,7 +187,7 @@ struct SessionTransferSheet: View {
                 FormProblem(planningProblem)
             }
             if contents.snapshot.sessions.isEmpty {
-                FormNote("There are no sessions in the file that this version of Termstead can import.")
+                FormNote("There are no sessions in the file that this version of \(appName) can import.")
             }
             if contents.unsupportedCount > 0 {
                 FormNote("Left out with their saved passwords: \(Self.counted(contents.unsupportedCount, "session")) of types this version does not know (\(contents.unsupportedTypes.joined(separator: ", "))).")
@@ -256,7 +256,7 @@ struct SessionTransferSheet: View {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [Self.fileType]
-        panel.nameFieldStringValue = "Termstead sessions.termstead"
+        panel.nameFieldStringValue = "\(appName) sessions.termstead"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             let snapshot = snapshot

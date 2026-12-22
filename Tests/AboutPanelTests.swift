@@ -4,15 +4,16 @@ import Testing
 
 @MainActor
 struct AboutPanelTests {
-    /// The About panel names the website and the source, as links.
-    @Test func theCreditsLinkTheWebsiteAndTheSource() {
+    /// The About panel links this version's source, which its license asks for,
+    /// and the app it was made from.
+    @Test func theCreditsLinkTheSourceAndTheOriginal() {
         let credits = AboutPanel.credits
         var links: [URL] = []
         credits.enumerateAttribute(.link, in: NSRange(location: 0, length: credits.length)) { value, _, _ in
             if let url = value as? URL { links.append(url) }
         }
-        #expect(links == [AboutPanel.website, AboutPanel.source])
-        #expect(credits.string.contains("khorenyan.com/termstead"))
+        #expect(links == [AboutPanel.source, AboutPanel.original])
+        #expect(credits.string.contains("Termstead by Pavel Khorenyan"))
     }
 
     /// The app menu opens with About, then Check for Updates — in a build that
@@ -20,7 +21,7 @@ struct AboutPanelTests {
     @Test func theAppMenuStartsWithAbout() throws {
         let appMenu = try #require(NSApp.mainMenu?.items.first?.submenu)
         let titles = appMenu.items.filter { !$0.isSeparatorItem }.map(\.title)
-        #expect(titles.first == "About Termstead")
+        #expect(titles.first == "About \(appName)")
         #expect(titles.contains("Check for Updates…") == AppUpdater.isAvailable)
         #expect(titles.filter { $0.hasPrefix("About") }.count == 1)
     }

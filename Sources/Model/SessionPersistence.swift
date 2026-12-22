@@ -168,9 +168,9 @@ final class SessionStorage {
             return SessionStorage(url: url, snapshot: snapshot, sample: false, problem: nil)
         case .corrupt(let movedTo):
             let problem = if let movedTo {
-                "Your saved sessions could not be read. The file was kept as \(movedTo.lastPathComponent) in \(movedTo.deletingLastPathComponent().path), and Termstead started with an empty list."
+                "Your saved sessions could not be read. The file was kept as \(movedTo.lastPathComponent) in \(movedTo.deletingLastPathComponent().path), and \(appName) started with an empty list."
             } else {
-                "Your saved sessions at \(url.path) could not be read. Termstead started with an empty list and will not overwrite that file until you change something."
+                "Your saved sessions at \(url.path) could not be read. \(appName) started with an empty list and will not overwrite that file until you change something."
             }
             return SessionStorage(url: url, snapshot: .empty, sample: false, problem: problem)
         }
@@ -198,7 +198,7 @@ final class SessionStorage {
             hasUnsavedChanges = false
         } catch {
             saveProblem = "Your session changes have not been saved to \(url.path). \(error.localizedDescription)"
-            NSLog("Termstead: could not save sessions to %@: %@", url.path, String(describing: error))
+            NSLog("\(appName): could not save sessions to %@: %@", url.path, String(describing: error))
         }
     }
 

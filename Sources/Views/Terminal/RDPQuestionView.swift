@@ -55,7 +55,7 @@ private struct CertificateQuestion: View {
         if question.changed {
             return "A different certificate was trusted for this server before. It may have been given a new one — or someone may be intercepting the connection. \(question.problem)"
         }
-        return "macOS does not trust the certificate this server presented: \(question.problem) Check the fingerprint with whoever runs the server; once trusted, Termstead remembers it."
+        return "macOS does not trust the certificate this server presented: \(question.problem) Check the fingerprint with whoever runs the server; once trusted, \(appName) remembers it."
     }
 }
 

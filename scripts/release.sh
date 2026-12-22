@@ -100,7 +100,8 @@ EOF
 # An archive exported for Developer ID: the export re-signs everything nested
 # (the askpass helper, Sparkle's installer and XPC services) with our identity,
 # a secure timestamp and the hardened runtime, which notarization requires.
-APP="$OUT/export/Termstead.app"
+APP_NAME="$(sed -n 's/^ *APP_NAME: &name //p' project.yml)"
+APP="$OUT/export/$APP_NAME.app"
 if [[ -n "$RESUME" ]]; then
 step "Reuse the exported app"
 [[ -d "$APP" ]] || { echo "nothing to resume: $APP is missing" >&2; exit 1; }
@@ -208,7 +209,7 @@ cask "termstead" do
   auto_updates true
   depends_on macos: :sonoma
 
-  app "Termstead.app"
+  app "$APP_NAME.app"
 
   zap trash: [
     "~/Library/Application Support/Termstead",

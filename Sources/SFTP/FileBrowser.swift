@@ -888,7 +888,7 @@ final class FileBrowser {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                                           options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else {
-            activities.append(Activity(title: "Paste", state: .failed("Copy files in Termstead or Finder first.")))
+            activities.append(Activity(title: "Paste", state: .failed("Copy files in \(appName) or Finder first.")))
             return
         }
         upload(urls, into: directory)

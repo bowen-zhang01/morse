@@ -27,9 +27,14 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.18.0"
     CURRENT_PROJECT_VERSION: "23"
+    # What the app is called wherever a person reads it, and the one place to
+    # change that. The code and its identifiers go on saying Termstead (CLAUDE.md,
+    # "Names"). The build scripts look for this line.
+    APP_NAME: &name Morse
 
 targets:
   Termstead:
+    productName: *name
     type: application
     platform: macOS
     sources:
@@ -68,7 +73,8 @@ targets:
         # and the data folder follow it: changing any of them after a release
         # loses users' settings, passwords or sessions.
         PRODUCT_BUNDLE_IDENTIFIER: com.pavelkhorenyan.Termstead
-        PRODUCT_NAME: Termstead
+        PRODUCT_NAME: *name
+        PRODUCT_MODULE_NAME: Termstead
         SWIFT_OBJC_BRIDGING_HEADER: Sources/S3/S3Transport.h
         OTHER_LDFLAGS: ["$(inherited)", "-lcurl"]
         GENERATE_INFOPLIST_FILE: NO

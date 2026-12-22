@@ -61,7 +61,7 @@ struct SessionLogTests {
         log.drain()
         let text = try String(contentsOf: log.url, encoding: .utf8)
         let body = text.split(separator: "\n").map(String.init)
-        #expect(body.first?.hasPrefix("Termstead log — web/01: prod (deploy@web)") == true)
+        #expect(body.first?.hasPrefix("\(appName) log — web/01: prod (deploy@web)") == true)
         #expect(body.dropFirst().contains { $0.range(of: #"^\d\d:\d\d:\d\d  hello$"#, options: .regularExpression) != nil })
         #expect(body.contains { $0.hasSuffix("  world") })
         #expect(body.last?.hasSuffix("— Connection closed —") == true)

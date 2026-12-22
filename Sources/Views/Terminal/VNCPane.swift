@@ -82,7 +82,7 @@ struct VNCQuestionView: View {
                            fingerprint: question.fingerprint)
         Text(question.changed
              ? "A different certificate was trusted before. Check the new fingerprint with the server administrator before continuing."
-             : "Check the fingerprint with the server administrator. Termstead remembers certificates you trust.")
+             : "Check the fingerprint with the server administrator. \(appName) remembers certificates you trust.")
             .font(.callout)
             .foregroundStyle(theme.textSecondary.color)
             .fixedSize(horizontal: false, vertical: true)

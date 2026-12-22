@@ -83,7 +83,7 @@ final class SnippetStore {
         } catch {
             do {
                 let backup = try FileRecovery.backup(data, from: url, reason: "corrupt")
-                loadProblem = "Your saved snippets could not be read. A copy was kept at \(backup.path), and Termstead started with an empty list."
+                loadProblem = "Your saved snippets could not be read. A copy was kept at \(backup.path), and \(appName) started with an empty list."
             } catch {
                 needsRecoveryCopy = true
                 loadProblem = "Your snippets at \(url.path) could not be read or backed up. The original file will be kept until a recovery copy can be made."
@@ -164,7 +164,7 @@ final class SnippetStore {
             saveProblem = nil
         } catch {
             saveProblem = "Your snippet changes have not been saved to \(url.path). \(error.localizedDescription)"
-            NSLog("Termstead: could not save snippets to %@: %@", url.path, String(describing: error))
+            NSLog("\(appName): could not save snippets to %@: %@", url.path, String(describing: error))
         }
     }
 

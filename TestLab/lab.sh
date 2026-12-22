@@ -49,7 +49,7 @@ case "${1:-}" in
         wait_for 5901
         wait_for 2203
         echo
-        echo "Lab is up. In Termstead: Debug ▸ Add Test Lab Sessions, or launch with -sb-sample YES."
+        echo "Lab is up. In the app: Debug ▸ Add Test Lab Sessions, or launch with -sb-sample YES."
         echo "  direct   127.0.0.1:2201"
         echo "  bastion  127.0.0.1:2202 ─▶ app"
         echo "  bastion  ─▶ middle ─▶ db"

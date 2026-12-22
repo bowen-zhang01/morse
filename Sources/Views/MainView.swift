@@ -369,7 +369,7 @@ private struct MainAlerts: ViewModifier {
                 Button("Keep Editing", role: .cancel) {}
             } message: {
                 Text([storage.saveProblem, snippetStore.saveProblem].compactMap { $0 }.joined(separator: "\n\n")
-                     + "\n\nThe changes are still in memory. Try saving again before quitting Termstead.")
+                     + "\n\nThe changes are still in memory. Try saving again before quitting \(appName).")
             }
     }
 

@@ -2,7 +2,7 @@
 
 In a virtual environment, run pip install 'moto[server]' and python TestLab/s3.py.
 Use lab-s3-buckets to create buckets. Open Test lab → Direct → lab-s3 in the sample tree, or launch it directly:
-open -n build/Build/Products/Release/Termstead.app --args -sb-sample YES -sb-connect lab-s3
+open -n build/Build/Products/Release/Morse.app --args -sb-sample YES -sb-connect lab-s3
 Set TEST_RUNNER_TERMSTEAD_S3_LAB=1 on xcodebuild test to include the live tests.
 """
 from threading import Event

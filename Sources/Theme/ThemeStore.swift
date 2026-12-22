@@ -166,7 +166,7 @@ final class ThemeStore {
     var logFolder: URL {
         URL(fileURLWithPath: (logFolderPath as NSString).expandingTildeInPath, isDirectory: true)
     }
-    nonisolated static let defaultLogFolderPath = "~/Documents/Termstead Logs"
+    nonisolated static let defaultLogFolderPath = "~/Documents/\(appName) Logs"
     nonisolated static var defaultLogFolder: URL {
         URL(fileURLWithPath: (defaultLogFolderPath as NSString).expandingTildeInPath, isDirectory: true)
     }
