@@ -286,6 +286,19 @@ with the original. New versions of that come in by merging its `main`.
   terminal as usual.
 - The ssh configuration for each connection is written to a private temporary
   folder, readable only by you, and deleted when the tab closes.
+- **An ssh connection is shared on this Mac.** Files, load and tunnels go over it
+  through a socket in that folder. Any other program running as you could use it
+  too while the tab is connected, without logging in. To keep a server's
+  connection to its terminal, add this to `~/.ssh/config`, with the address as
+  the session has it:
+
+  ```
+  Host server.example.com
+    ControlMaster no
+  ```
+
+  Its files and load are not shown then, and SFTP sessions, port forwarding, and
+  desktops or Telnet through it are refused.
 - Remote desktops are drawn by **FreeRDP in a process of its own**: a crash
   in it ends the remote desktops, not Termstead or its ssh sessions. A
   shared Mac folder is the only one a remote desktop sees. A

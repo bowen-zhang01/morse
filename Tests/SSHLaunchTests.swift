@@ -383,6 +383,25 @@ struct SSHConfigAcceptedByOpenSSHTests {
         #expect(target["controlpersist"] == "no")
         #expect(target["forkafterauthentication"] == "no")
     }
+
+    /// Any program of the user's can join a shared connection. Whether it is
+    /// shared is theirs to say, and a jump host's never is.
+    @Test(arguments: [nil: "auto", "no": "false", "auto": "auto", "yes": "true", "autoask": "autoask"] as [String?: String])
+    func theUsersConfigSaysWhetherAConnectionIsShared(_ setting: String?, _ expected: String) throws {
+        let user = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-user-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: user) }
+        // It ends in the middle of another host's settings, as they do.
+        try ((setting.map { "Host d*\n  ControlMaster \($0)\n" } ?? "") + "Host other\n  User root\n")
+            .write(to: user, atomically: true, encoding: .utf8)
+        var plan = try SSHLaunch.plan(for: Session(id: "db", user: "me", host: "db", port: 22, icon: .server,
+                                                   auth: .key, keyPath: "",
+                                                   jumps: [JumpHost(host: "dmz", auth: .key, keyPath: "")]),
+                                      sessions: [:])
+        plan.config = plan.config.replacingOccurrences(of: "Include ~/.ssh/config", with: "Include \(user.path)")
+        #expect(plan.config.contains(user.path))
+        #expect(try resolve(plan, host: nil)["controlmaster"] == expected)
+        #expect(try resolve(plan, host: "dmz")["controlmaster"] == "false")
+    }
 }
 
 struct ExitStatusTests {

@@ -3,7 +3,7 @@
 # its own, inside a copy of the app, where Xcode would host them all in one.
 #
 #   scripts/test-local.sh                              everything, two minutes or so
-#   scripts/test-local.sh ThemeDefaultTests SFTPTests  those suites
+#   scripts/test-local.sh ThemeDefaultTests S3Tests    those suites
 #
 # JOBS is how many run at once (6 unless set). The copies of the app have bundle
 # ids of their own, so its real settings are left alone, and theirs are gone

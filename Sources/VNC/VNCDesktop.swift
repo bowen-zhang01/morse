@@ -527,7 +527,7 @@ final class VNCDesktop {
             guard let self, let ssh, filesSSH === ssh else { return }
             disconnectLinuxFiles(keepConfiguration: true)
             fileCopy = FileCopy(revision: pasteboard.changeCount, sending: false,
-                error: "The background SSH connection for the file clipboard ended. Choose the SSH settings again to reconnect. The VNC desktop is still connected.")
+                error: ssh.state.problem ?? "The background SSH connection for the file clipboard ended. Choose the SSH settings again to reconnect. The VNC desktop is still connected.")
         }
         ssh.start(launch.plan)
     }

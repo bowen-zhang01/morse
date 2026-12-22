@@ -214,6 +214,12 @@ extension ConnectionStore {
     private func ended(_ connection: Connection, forward id: UUID, of sessionID: String) {
         // Closed by Termstead: whoever closed it has set the state already.
         guard everyConnection.contains(where: { $0 === connection }) else { return }
+        // Not even tried, so there is nothing to read or answer in a tab.
+        if let problem = connection.state.problem {
+            forwardStates[sessionID]?[id] = .failed(problem)
+            drop(connection)
+            return
+        }
         guard connection.didLogIn else {
             forwardStates[sessionID]?[id] = .failed("Could not log in: its tab says why.")
             showTunnelConnection(connection)

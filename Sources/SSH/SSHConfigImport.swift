@@ -194,27 +194,7 @@ enum SSHConfigImport {
     }
 
     private static func sshG(_ alias: String, configPath: String?) -> [String: [String]]? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
-        var arguments = ["-G"]
-        if let configPath { arguments += ["-F", configPath] }
         // `--` so an alias that starts with a dash is never read as an option.
-        process.arguments = arguments + ["--", alias]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-
-        var values: [String: [String]] = [:]
-        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-            let parts = line.split(separator: " ", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            values[String(parts[0]), default: []].append(String(parts[1]))
-        }
-        return values
+        SSHLaunch.settings(for: (configPath.map { ["-F", $0] } ?? []) + ["--", alias])
     }
 }

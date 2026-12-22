@@ -35,6 +35,7 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
     private var waiting: [UUID: Request] = [:]
     private var refused = false
     private var granted = false
+    private var isShared = true
 
     static func == (lhs: ChannelRequests, rhs: ChannelRequests) -> Bool { lhs === rhs }
 
@@ -52,6 +53,7 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
     /// Throws where there is no point: each try is an error in the server's log.
     func ask() throws -> UUID {
         try lock.withLock {
+            guard isShared else { throw SFTPError.notShared }
             if letsNoneIn { throw SFTPError.noSession }
             let request = UUID()
             waiting[request] = Request(deadline: .now + Self.patience)
@@ -73,6 +75,9 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
             waiting[request] = nil
         }
     }
+
+    /// Whether ssh shares the connection at all, known once it is logged in.
+    func connectionIsShared(_ isShared: Bool) { lock.withLock { self.isShared = isShared } }
 
     /// Somebody pressed "Try Again", so the server is asked again.
     func forgetRefusals() { lock.withLock { refused = false } }

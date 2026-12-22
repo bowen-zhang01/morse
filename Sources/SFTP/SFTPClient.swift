@@ -8,6 +8,8 @@ enum SFTPError: Error, Equatable, CustomStringConvertible {
     case notReady
     /// The server allows no session on the connection beside those it has.
     case noSession
+    /// The user's ssh config does not let the connection be shared.
+    case notShared
     case failed(String)
 
     var description: String {
@@ -16,6 +18,10 @@ enum SFTPError: Error, Equatable, CustomStringConvertible {
         case .noSession: """
             The server allows no further session on this connection, and its files need one. \
             MaxSessions in its sshd_config sets how many it allows.
+            """
+        case .notShared: """
+            Files travel over the terminal’s connection, and your ssh configuration keeps \
+            that to the terminal (ControlMaster no).
             """
         case .failed(let message): message
         }

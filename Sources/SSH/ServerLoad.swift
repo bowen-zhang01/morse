@@ -577,6 +577,7 @@ enum ServerLoadScript {
 enum ServerLoadProblem: String {
     case notLinux = "Load is shown for Linux servers only."
     case refused = "The server allows no further session on this connection, and reading its load takes one."
+    case notShared = "The load is read over the terminal’s connection, and your ssh configuration keeps that to the terminal (ControlMaster no)."
     case unreadable = "The server gave no figures for its load."
 }
 
@@ -613,8 +614,12 @@ final class ServerLoadWatch {
                 watch.diskProcess = try? watch.launch(arguments: diskArguments, requests: requests,
                                                       receive: { $0.receiveDisks($1) })
             }, ended: { $0.ended(refused: $1) })
+        } catch SFTPError.noSession {
+            onProblem(.refused)
+        } catch SFTPError.notShared {
+            onProblem(.notShared)
         } catch {
-            onProblem(error as? SFTPError == .noSession ? .refused : .unreadable)
+            onProblem(.unreadable)
         }
     }
 

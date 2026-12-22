@@ -53,6 +53,8 @@ struct FilesPanel: View {
             } else if connection.kind == .rdp || connection.kind == .telnet {
                 unavailable("No Files Here",
                             "Files are browsed over SFTP, which \(connection.kind == .rdp ? "a remote desktop" : "Telnet") does not have.")
+            } else if connection.isUnshared {
+                unavailable("No Files Here", SFTPError.notShared.description)
             } else if connection.state.isRunning {
                 FileBrowserView(browser: connection.fileBrowser, title: connection.title)
                     .id(connection.id)

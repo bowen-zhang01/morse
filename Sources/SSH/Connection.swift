@@ -20,6 +20,8 @@ final class Connection: Identifiable {
         case failed(String)
 
         var isRunning: Bool { self == .running }
+        /// Why it failed.
+        var problem: String? { if case .failed(let message) = self { message } else { nil } }
     }
 
     let id = UUID()
@@ -63,6 +65,9 @@ final class Connection: Identifiable {
     @ObservationIgnored private var hasSeenShell = false
     /// ssh has logged in to the target (see `watchForLogin`).
     private(set) var isLoggedIn = false
+    /// It has, and keeps the connection to its terminal: `ControlMaster no` in the
+    /// user's config. Nobody else can join it, the Files page and the load included.
+    private(set) var isUnshared = false
     /// It got that far on this run, even if it has ended since.
     @ObservationIgnored private(set) var didLogIn = false
 
@@ -176,7 +181,10 @@ final class Connection: Identifiable {
             if data.contains(13) || data.contains(4) { self?.shellMayHaveEnded() }
         }
         terminalView.onUserPaste = { [weak self] text in self?.onPaste?(text) }
-        terminalView.onOutput = { [weak self] data in self?.log?.append(Array(data)) }
+        terminalView.onOutput = { [weak self] data in
+            self?.log?.append(Array(data))
+            self?.lookForSession()
+        }
         desktop?.log = { [weak self] line in
             self?.terminalView.feed(text: "\u{1b}[2m\(line)\u{1b}[0m\r\n")
         }
@@ -312,6 +320,7 @@ final class Connection: Identifiable {
         guard !didClose else { return }
         self.plan = plan
         isLoggedIn = false
+        isUnshared = false
         didLogIn = false
         hasSeenShell = false
         stopLoadWatch()
@@ -340,30 +349,67 @@ final class Connection: Identifiable {
             }
 
             state = .running
-            let control = directory.appendingPathComponent("cm").path
-            let arguments = plan.arguments(configPath: configURL.path, controlPath: control,
-                                           tunnelOnly: isTunnelOnly || kind != .ssh)
-            if let telnetTarget {
-                // Telnet has the terminal in the end, so it is the tab's
-                // process, and ssh its child until then and after.
-                terminalView.startProcess(executable: Self.telnetExecutable,
-                                          args: ["--line-ending", telnetTarget.lineEnding.rawValue,
-                                                 "--via", directory.appendingPathComponent(Self.telnetSocket).path,
-                                                 telnetTarget.host, String(telnetTarget.port),
-                                                 SSHLaunch.executable] + arguments,
-                                          environment: Self.environment(extra: extra),
-                                          execName: "termstead-telnet",
-                                          currentDirectory: NSHomeDirectory())
-            } else {
-                terminalView.startProcess(executable: SSHLaunch.executable, args: arguments,
-                                          environment: Self.environment(extra: extra),
-                                          execName: "ssh")
+            let arguments = plan.arguments(configPath: configURL.path,
+                                           controlPath: Self.controlPath(in: directory), tunnelOnly: !hasShell)
+            let environment = Self.environment(extra: extra)
+            if hasShell {
+                run(arguments, environment: environment, in: directory)
+                return
             }
-            watchForExit(of: terminalView.process.shellPid)
-            watchForLogin(controlPath: control, in: directory)
+            // Without a shell the connection is there for others to join, so where
+            // the user's config forbids that, nobody has to log in to find out.
+            Task { [weak self] in
+                let isShared = await BlockingWork.wait { SSHLaunch.sharesConnection(arguments) }
+                guard let self, workDirectory == directory else { return }
+                if isShared {
+                    run(arguments, environment: environment, in: directory)
+                } else {
+                    refuseToConnect(to: plan.target.host)
+                }
+            }
         } catch {
             fail("Could not prepare the connection: \(error.localizedDescription)")
         }
+    }
+
+    /// Whether ssh opens a shell in the terminal. For everything else it runs
+    /// with `-N`, for the sake of what goes over its connection.
+    private var hasShell: Bool { kind == .ssh && !isTunnelOnly }
+
+    private func run(_ arguments: [String], environment: [String], in directory: URL) {
+        if let telnetTarget {
+            // Telnet has the terminal in the end, so it is the tab's
+            // process, and ssh its child until then and after.
+            terminalView.startProcess(executable: Self.telnetExecutable,
+                                      args: ["--line-ending", telnetTarget.lineEnding.rawValue,
+                                             "--via", directory.appendingPathComponent(Self.telnetSocket).path,
+                                             telnetTarget.host, String(telnetTarget.port),
+                                             SSHLaunch.executable] + arguments,
+                                      environment: environment,
+                                      execName: "termstead-telnet",
+                                      currentDirectory: NSHomeDirectory())
+        } else {
+            terminalView.startProcess(executable: SSHLaunch.executable, args: arguments,
+                                      environment: environment,
+                                      execName: "ssh")
+        }
+        watchForExit(of: terminalView.process.shellPid)
+        watchForLogin(in: directory)
+    }
+
+    private func refuseToConnect(to host: String) {
+        removeWorkDirectory()
+        waitingForS3Jump = false
+        fail("""
+            Not connected. Files, tunnels and desktops need an ssh connection they can share, \
+            and your ssh configuration does not allow that for \(host) (ControlMaster no).
+            """)
+        onEnded?()
+    }
+
+    /// ssh's control socket, which others join its connection by.
+    nonisolated private static func controlPath(in directory: URL) -> String {
+        directory.appendingPathComponent("cm").path
     }
 
     /// How the Files panel reaches this tab's server: `sftp` over the
@@ -372,7 +418,7 @@ final class Connection: Identifiable {
         guard state.isRunning, let workDirectory, let plan else { return nil }
         if kind == .sftp, !isLoggedIn { return nil }
         return SFTPClient(configPath: workDirectory.appendingPathComponent("ssh_config").path,
-                          controlPath: workDirectory.appendingPathComponent("cm").path,
+                          controlPath: Self.controlPath(in: workDirectory),
                           alias: plan.target.alias, usesOnlySFTP: kind == .sftp, stageJournal: sftpStageJournal,
                           requiresMaster: true, requests: channelRequests)
     }
@@ -521,12 +567,13 @@ final class Connection: Identifiable {
         }
         access.onEnded = { [weak self, weak access] in
             guard let self, self.fileAccess === access else { return }
-            self.fileAccessProblem = "SSH file access disconnected. Reconnect file access to try again."
+            self.fileAccessProblem = access?.state.problem
+                ?? "SSH file access disconnected. Reconnect file access to try again."
             self.browser?.transfers.sourceDisconnected()
             if self.browser?.isShown == true { self.browser?.refresh() }
         }
         access.start(plan)
-        if case .failed(let message) = access.state { fileAccessProblem = message }
+        if let problem = access.state.problem { fileAccessProblem = problem }
     }
 
     private func stopFileAccess() {
@@ -729,7 +776,9 @@ final class Connection: Identifiable {
     /// password or passphrase, and never for a refused login. So the socket
     /// appearing is the moment of login. The work directory is watched
     /// rather than polled: nothing runs while a password prompt waits.
-    private func watchForLogin(controlPath: String, in directory: URL) {
+    /// Where there is to be no socket, see `lookForSession`.
+    private func watchForLogin(in directory: URL) {
+        let controlPath = Self.controlPath(in: directory)
         loginWatch?.cancel()
         let descriptor = Darwin.open(directory.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
@@ -746,10 +795,31 @@ final class Connection: Identifiable {
         if FileManager.default.fileExists(atPath: controlPath) { loggedIn() }
     }
 
+    /// With `ControlMaster no` no socket appears, and the login shows in the
+    /// terminal alone, which ssh reads raw from its session's start. Looked at when
+    /// something is printed: a shell does that first of all.
+    ///
+    /// `IGNPAR` is what tells ssh's raw from others'. A `ProxyCommand` may have a
+    /// question of its own and read the answer raw, before there is any login.
+    private func lookForSession() {
+        guard loginWatch != nil, hasShell, let mode = terminalMode,
+              mode.c_lflag & tcflag_t(ICANON) == 0, mode.c_iflag & tcflag_t(IGNPAR) != 0 else { return }
+        loggedIn()
+    }
+
+    /// The mode its terminal is in now, as set by whatever runs there.
+    private var terminalMode: termios? {
+        var mode = termios()
+        return tcgetattr(terminalView.process.childfd, &mode) == 0 ? mode : nil
+    }
+
     private func loggedIn() {
-        guard loginWatch != nil else { return }
+        guard loginWatch != nil, let workDirectory else { return }
         loginWatch?.cancel()
         loginWatch = nil
+        // ssh opens the socket before its session: not there by now, it is not coming.
+        isUnshared = !FileManager.default.fileExists(atPath: Self.controlPath(in: workDirectory))
+        channelRequests?.connectionIsShared(!isUnshared)
         if kind == .s3, let s3Session {
             waitingForS3Jump = false
             connectS3(s3Session)
@@ -859,8 +929,7 @@ final class Connection: Identifiable {
     /// shell and nothing else. ssh does not say that the shell is gone, but it
     /// reads the terminal raw only while there is one.
     private func stopLoadWatchAfterShell() {
-        var mode = termios()
-        guard loadWatch != nil, tcgetattr(terminalView.process.childfd, &mode) == 0 else { return }
+        guard loadWatch != nil, let mode = terminalMode else { return }
         if mode.c_lflag & tcflag_t(ICANON) == 0 {
             hasSeenShell = true
         } else if hasSeenShell {
@@ -890,6 +959,7 @@ final class Connection: Identifiable {
         state = .exited(code: exitCode)
         if kind == .vnc { stopFileAccess() }
         isLoggedIn = false
+        isUnshared = false
         browser?.transfers.sourceDisconnected()
         if kind == .sftp { browser?.resetForNewSource() }
         if kind == .s3 {

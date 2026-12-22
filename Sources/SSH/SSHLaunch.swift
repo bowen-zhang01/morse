@@ -65,10 +65,14 @@ struct SSHLaunchPlan: Equatable, Sendable {
     ///
     /// With a `controlPath` the terminal's ssh becomes a connection master, and
     /// the Files panel's `sftp` runs over it: no second login, no second
-    /// password, and the same jump chain. These go on the command line rather
-    /// than into the config because ssh does not pass `-o` on to the ssh it
-    /// starts for each `ProxyJump` hop, so only the target shares — and the
-    /// config, which `sftp` reads too, cannot make `sftp` a master itself.
+    /// password, and the same jump chain. The path goes on the command line
+    /// rather than into the config because ssh does not pass `-o` on to the ssh
+    /// it starts for each `ProxyJump` hop.
+    ///
+    /// Whether it does become one is for the config to say, where the user's own
+    /// `ControlMaster` comes before Termstead's: any program of theirs can join
+    /// a master, and `ControlMaster no` is how they keep it from that. With
+    /// `ControlMaster=auto` here their word was never asked for.
     ///
     /// `ClearAllForwardings` drops the tunnels a user's `~/.ssh/config`
     /// would open: Termstead could neither show nor stop them, and a second
@@ -87,8 +91,7 @@ struct SSHLaunchPlan: Equatable, Sendable {
         var arguments = ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
                          "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no"]
         if let controlPath {
-            arguments += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(controlPath)",
-                          "-o", "ControlPersist=no"]
+            arguments += ["-o", "ControlPath=\(controlPath)", "-o", "ControlPersist=no"]
         }
         if tunnelOnly { arguments += ["-N", "-o", "RemoteCommand=none"] }
         return arguments + [target.alias]
@@ -338,6 +341,38 @@ enum SSHLaunch {
         return port
     }
 
+    // MARK: - Asking ssh
+
+    /// Whether ssh, started with `arguments`, lets others join its connection:
+    /// not with `ControlMaster no` in the user's config. Blocks.
+    static func sharesConnection(_ arguments: [String]) -> Bool {
+        settings(for: arguments)?["controlmaster"] != ["false"]
+    }
+
+    /// The settings ssh would run with, by name in lower case (`ssh -G`). `nil` when
+    /// it finds fault with them. Blocks: a config may run commands of its own.
+    static func settings(for arguments: [String]) -> [String: [String]]? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["-G"] + arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+
+        var values: [String: [String]] = [:]
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            values[String(parts[0]), default: []].append(String(parts[1]))
+        }
+        return values
+    }
+
     // MARK: - Building
 
     private static func auth(_ auth: SessionAuth, keyPath: String,
@@ -417,14 +452,21 @@ enum SSHLaunch {
             }
             if index > 0 { lines.append("  ProxyJump \(all[index - 1].alias)") }
         }
+        let alias = all[all.count - 1].alias
+        lines.append("")
+        // Never the jump hosts. With `ControlPersist` in the user's config, each
+        // left an ssh in the background, still connected after its tab was closed.
+        lines.append("Host * !\(alias)")
+        lines.append("  ControlMaster no")
         lines.append("")
         lines.append("Host *")
-        // For the jump hosts, which `-o` does not reach. With `ControlPersist` in
-        // the user's config, each left an ssh in the background, still connected
-        // after its tab was closed.
-        lines.append("  ControlMaster no")
         lines.append("  Include ~/.ssh/config")
         lines.append("  Include /etc/ssh/ssh_config")
+        lines.append("")
+        // ssh takes the first value it finds, so this is what holds unless the
+        // user's config says otherwise.
+        lines.append("Host \(alias)")
+        lines.append("  ControlMaster auto")
         lines.append("")
 
         return SSHLaunchPlan(hops: Array(all.dropLast()), target: all[all.count - 1],

@@ -114,8 +114,16 @@ final class ConnectionIntegrationTests {
     /// win, so these go first. The target runs a plain `/bin/sh`: the "remote"
     /// is this Mac's own account, and the user's interactive shell setup (a
     /// heavy zsh prompt, here) made typed commands depend on timing.
-    private func testConfig(_ plan: SSHLaunchPlan, batch: Bool, confirmHostKey: Bool = false) -> SSHLaunchPlan {
+    ///
+    /// - Parameter userConfig: what stands in for `~/.ssh/config`.
+    private func testConfig(_ plan: SSHLaunchPlan, batch: Bool, confirmHostKey: Bool = false,
+                            userConfig: String? = nil) throws -> SSHLaunchPlan {
         var plan = plan
+        if let userConfig {
+            try userConfig.write(toFile: path("user_config"), atomically: true, encoding: .utf8)
+            plan.config = plan.config.replacingOccurrences(of: "Include ~/.ssh/config", with: "Include \(path("user_config"))")
+            try #require(plan.config.contains(path("user_config")))
+        }
         plan.config = """
         Host \(plan.target.alias)
           RemoteCommand /bin/sh -i
@@ -291,9 +299,10 @@ final class ConnectionIntegrationTests {
 
     /// A tab in a store whose logins are reported, the way `MainView` wires
     /// them to the sidebar.
-    private func loggingIn(_ session: Session, appState: AppState = AppState(), opensFilesAfterLogin: Bool = true) throws
+    private func loggingIn(_ session: Session, appState: AppState = AppState(), opensFilesAfterLogin: Bool = true,
+                           userConfig: String? = nil) throws
         -> (Connection, AppState, ConnectionStore, LoginLog) {
-        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: false)
+        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: false, userConfig: userConfig)
         let connection = Connection(sessionID: session.id, title: session.id, address: "",
                                     keyDescription: "", keychain: keychain, kind: session.kind)
         let store = ConnectionStore()
@@ -524,6 +533,202 @@ final class ConnectionIntegrationTests {
             try await awaitCondition(timeout: 5) { !problems.isEmpty }
             #expect(problems == [.unreadable])
         }
+    }
+
+    // MARK: - ControlMaster no
+
+    /// Whether a program that has found the tab's control socket gets a session,
+    /// or a way into the server's network, without a login.
+    private func canBeBorrowed(_ connection: Connection) throws -> (session: Bool, tunnel: Bool) {
+        let client = try #require(connection.sftp)
+        // Not in the test's folder, whose name alone is too long for a socket's.
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("borrowed\(port)").path
+        defer { try? FileManager.default.removeItem(atPath: socket) }
+        return (session: try run(SSHLaunch.executable, client.shellArguments("true")) == 0,
+                tunnel: try run(SSHLaunch.executable,
+                                ["-F", "/dev/null", "-o", "ControlPath=\(client.controlPath)", "-O", "forward"]
+                                    + SSHLaunch.socketForwardArguments(socket: socket, host: "127.0.0.1", port: port)
+                                    + [client.alias]) == 0)
+    }
+
+    /// With `ControlMaster no` for its host a tab's connection is its terminal's
+    /// alone. Another program finds no way onto it, and the app looks for none.
+    @Test func aConnectionTheConfigDoesNotShareCannotBeBorrowed() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(passphrase: "correct horse", linux: true)
+        let (connection, appState, store, log) = try loggingIn(directSession(), userConfig: """
+            Host 127.0.0.1
+              ControlMaster no
+            """)
+        defer { connection.close() }
+        _ = store
+        connection.watchesLoad = true
+
+        guard await expectScreen(connection, contains: "Enter passphrase for key") else { return }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!connection.isLoggedIn, "a passphrase prompt is not a login")
+        connection.terminalView.send(txt: "correct horse\r")
+        try await awaitCondition(timeout: 20) { log.handled == 1 && connection.loadProblem != nil }
+        #expect(log.logins == 1)
+        #expect(connection.isUnshared)
+        #expect(await run("echo TERMSTEAD_$((6*7))_OK", in: connection, until: "TERMSTEAD_42_OK"))
+
+        let client = try #require(connection.sftp)
+        let folder = URL(fileURLWithPath: client.controlPath).deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["ssh_config"])
+        #expect(try canBeBorrowed(connection) == (session: false, tunnel: false))
+
+        // The app does not try either, and says why.
+        #expect(connection.loadProblem == .notShared)
+        #expect(connection.fileBrowser.problem == SFTPError.notShared.description)
+        #expect(appState.inspectorTab == .status)
+        #expect(await client.terminalDirectory() == nil)
+        await #expect(throws: SFTPError.notShared) { try await client.home() }
+        #expect(refusals == 0)
+
+        let ssh = connection.terminalView.process.shellPid
+        connection.close()
+        let ended = (try? await awaitCondition(timeout: 3) { isGone(ssh) && serverConnections.isEmpty }) != nil
+        #expect(ended, "ssh outlived its tab")
+    }
+
+    /// Any other connection is shared as ever, and the same attempts succeed on it.
+    /// If they did not, their failing above would mean nothing.
+    @Test func anyOtherConnectionCanBeBorrowed() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer(linux: true)
+        let (connection, _, store, log) = try loggingIn(directSession(), userConfig: """
+            Host other
+              ControlMaster no
+            """)
+        defer { connection.close() }
+        _ = store
+        connection.watchesLoad = true
+        try await awaitCondition(timeout: 20) { log.handled == 1 && connection.serverLoad != nil }
+        #expect(!connection.isUnshared)
+        #expect(connection.fileBrowser.problem == nil)
+        #expect(try canBeBorrowed(connection) == (session: true, tunnel: true))
+    }
+
+    /// Without a socket to go by, the login was noticed all the same: a tab that
+    /// never logged in would not be connected again.
+    @Test func aConnectionThatIsNotSharedComesBackWhenItDrops() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        let (connection, _, store, log) = try loggingIn(directSession(), userConfig: "ControlMaster no")
+        defer { connection.close() }
+        _ = store
+        connection.reconnectsAutomatically = true
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        for pid in serverConnections.flatMap({ [$0] + children(of: $0) }) { kill(pid, SIGKILL) }
+        try await awaitCondition(timeout: 5) { !connection.state.isRunning }
+        #expect(connection.state == .exited(code: 255))
+        #expect(!connection.isUnshared, "the Files page speaks of a connection that is gone")
+        try await awaitCondition(timeout: 10) { log.logins == 2 }
+        #expect(connection.isUnshared && connection.isLoggedIn)
+        #expect(connection.reconnectAttempts == 0)
+    }
+
+    /// A proxy may ask for a code of its own and read it raw, as ssh reads the
+    /// terminal during a session. It is no login, shared connection or not.
+    @Test(arguments: ["no", "auto"])
+    func aProxysQuestionIsNoLogin(controlMaster: String) async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        try """
+            stty raw -echo </dev/tty
+            printf 'Code? ' >/dev/tty
+            dd bs=1 count=1 </dev/tty >/dev/null 2>&1
+            stty sane </dev/tty
+            exec nc "$1" "$2"
+            """.write(toFile: path("proxy.sh"), atomically: true, encoding: .utf8)
+        let (connection, _, store, log) = try loggingIn(directSession(), userConfig: """
+            ControlMaster \(controlMaster)
+            ProxyCommand /bin/sh \(path("proxy.sh")) %h %p
+            """)
+        defer { connection.close() }
+        _ = store
+        guard await expectScreen(connection, contains: "Code?") else { return }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(log.logins == 0)
+        connection.terminalView.send(txt: "1")
+        try await awaitCondition(timeout: 20) { log.logins == 1 }
+        #expect(connection.isUnshared == (controlMaster == "no"))
+    }
+
+    private var logins: Int {
+        let log = (try? String(contentsOfFile: path("sshd.log"), encoding: .utf8)) ?? ""
+        return log.components(separatedBy: "Accepted publickey").count - 1
+    }
+
+    /// Files and tunnels are all that such a connection is for. Shared against the
+    /// user's word, it was the easiest to borrow: its session was still to be had.
+    @Test func whatHasToBeSharedIsNotConnectedWhereTheConfigForbidsIt() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        var session = directSession()
+        session.kind = .sftp
+        let (files, _, store, log) = try loggingIn(session, userConfig: "ControlMaster no")
+        defer { files.close() }
+        try await awaitCondition(timeout: 10) { !files.state.isRunning }
+        #expect(files.state.problem?.contains("ControlMaster no") == true)
+        #expect(screen(files).contains("Not connected."))
+
+        session.kind = .ssh
+        session.forwards = [PortForward(kind: .local, listenPort: 1024 + port % 20000, destinationHost: "127.0.0.1",
+                                        destinationPort: port)]
+        let id = session.forwards[0].id
+        let plan = try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true, userConfig: "ControlMaster no")
+        store.startTunnels(for: session, plan: plan, keychain: keychain)
+        #expect(store.forwardStates[session.id]?[id] == .opening)
+        try await awaitCondition(timeout: 10) { store.forwardStates[session.id]?[id] != .opening }
+        #expect(store.forwardStates[session.id]?[id] == .failed(try #require(files.state.problem)))
+        #expect(store.everyConnection.map(\.id) == [files.id], "a tunnel that was not even tried needs no tab")
+        #expect(log.logins == 0)
+        #expect(logins == 0)
+    }
+
+    /// Everywhere else they are, and nothing of them is left behind.
+    @Test func aTunnelHasAConnectionOfItsOwn() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        var session = directSession()
+        let listen = 1024 + port % 20000
+        session.forwards = [PortForward(kind: .local, listenPort: listen, destinationHost: "127.0.0.1", destinationPort: port)]
+        let id = session.forwards[0].id
+        let store = ConnectionStore()
+        defer { store.closeAll() }
+        store.startTunnels(for: session, plan: try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true),
+                           keychain: keychain)
+        try await awaitCondition(timeout: 10) { store.forwardStates[session.id]?[id] != .opening }
+        #expect(store.forwardStates[session.id]?[id] == .running)
+        #expect(logins == 1)
+        #expect(try run("/usr/bin/ssh-keyscan", ["-T", "5", "-p", String(listen), "127.0.0.1"]) == 0,
+                "the server does not answer through the tunnel")
+
+        store.stopTunnels(sessionID: session.id)
+        let ended = (try? await awaitCondition(timeout: 3) { serverConnections.isEmpty }) != nil
+        #expect(ended, "a stopped tunnel is still connected")
+        #expect(store.everyConnection.isEmpty)
+    }
+
+    /// The helper has the terminal here, and ssh is its child.
+    @Test func telnetGoesThroughAJumpHost() async throws {
+        try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
+        try await startServer()
+        var session = directSession()
+        session.kind = .telnet
+        session.jumps = [JumpHost(host: "\(NSUserName())@127.0.0.1:\(port)", auth: .key, keyPath: path("clientkey"))]
+        let plan = try testConfig(SSHLaunch.plan(tunnelFor: session, sessions: [:]), batch: true)
+        let tab = Connection(sessionID: nil, title: "t", address: "", keyDescription: "", kind: .telnet)
+        defer { tab.close() }
+        // The server's greeting will do for a Telnet server's.
+        tab.startTelnet(host: "127.0.0.1", port: port, tunnel: plan)
+        guard await expectScreen(tab, contains: "SSH-2.0-OpenSSH") else { return }
+        #expect(tab.isLoggedIn)
+        tab.close()
+        let ended = (try? await awaitCondition(timeout: 3) { serverConnections.isEmpty }) != nil
+        #expect(ended, "still connected to the jump host")
     }
 
     @Test func aStalledDiskWatchDoesNotBlockOtherServerMetrics() async throws {
@@ -1340,6 +1545,28 @@ final class ConnectionIntegrationTests {
         let ended = (try? await awaitCondition(timeout: 3) { serverConnections.isEmpty }) != nil
         #expect(ended, "still connected to the jump host")
         if !ended { try run(SSHLaunch.executable, ["-F", "/dev/null", "-S", shared, "-O", "exit", "hop"]) }
+    }
+
+    /// What has no shell asks ssh first whether its connection may be shared, and
+    /// that takes as long as the user's config does. Closed meanwhile, it must not
+    /// connect after all.
+    @Test func aTabClosedWhileItsConfigIsReadNeverConnects() async throws {
+        try await startServer()
+        var session = directSession()
+        session.kind = .sftp
+        let (tab, _, store, log) = try loggingIn(session, userConfig: """
+            Match exec "sleep 1"
+              Compression no
+            """)
+        _ = store
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(tab.state == .running && tab.terminalView.process.shellPid == 0, "ssh was not to have started yet")
+
+        tab.close()
+        try await Task.sleep(for: .seconds(2))
+        #expect(tab.terminalView.process.shellPid == 0)
+        #expect(log.logins == 0 && logins == 0)
+        #expect(serverConnections.isEmpty)
     }
 
     /// An ssh typed into a local terminal is the shell's and not the app's. It

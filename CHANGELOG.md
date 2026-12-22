@@ -7,9 +7,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-The interface is laid out anew after Apple's Human Interface Guidelines, and
-nothing stays connected behind a tab or a window that is closed. How Termstead
-connects, and what it can do once connected, has not changed.
+The interface is laid out anew after Apple's Human Interface Guidelines, nothing
+stays connected behind a tab or a window that is closed, and a server's
+connection can be kept to its terminal. Otherwise how Termstead connects, and
+what it can do once connected, has not changed.
 
 ### Added
 
@@ -63,6 +64,13 @@ connects, and what it can do once connected, has not changed.
 
 ### Fixed
 
+- `ControlMaster no` in `~/.ssh/config` had no effect. Termstead shared every
+  connection for its files, load and tunnels, and any program running as you
+  could join one for a session or a tunnel of its own, without logging in. It
+  now holds: nothing can join, and the Files page and the load say why they are
+  missing. SFTP sessions, port forwarding and desktops through such a host are
+  refused before anybody logs in, as they are nothing without a shared
+  connection. Hosts without that line work as before.
 - The ssh of a closed tab could stay connected for another minute: it says
   goodbye only after whatever is still on its way to the server, and with the
   network gone that went nowhere. Now it is gone half a second later at most.

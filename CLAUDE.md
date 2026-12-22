@@ -15,9 +15,10 @@ https://github.com/pkhorenyan/termstead) in December 2026, with its interface
 laid out anew after Apple's Human Interface Guidelines (see "The interface").
 How it connects — `Sources/SSH`, `SFTP`, `S3`, `RDP`, `VNC`, the helpers and the
 engines — is upstream's, all but untouched except for how a connection ends (see
-"Nothing stays connected") and for what a server refuses (`ChannelRequests`), and
-upstream releases every few days, so its work is worth merging: add it as a
-remote, `git fetch`, merge its `main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
+"Nothing stays connected"), for who may join it (see "Nobody joins a connection")
+and for what a server refuses (`ChannelRequests`), and upstream releases every
+few days, so its work is worth merging: add it as a remote, `git fetch`, merge
+its `main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
 `Sources/Window`. Take over what upstream changed in behaviour there, not its
 layout; a new upstream view written with `SBFont` and `Theme` tokens lands on
 the system's type and colors by itself.
@@ -563,6 +564,35 @@ read from there, never stored on `Session`.
   have its history to save. The tests under "Nothing stays connected" in
   `ConnectionIntegrationTests` look at both ends, the processes here and the
   server's connections. Run them after every merge from upstream.
+- **Nobody joins a connection** that the user's config keeps to its terminal.
+  ssh shares a tab's connection through a socket in its work directory, and
+  every program of the user's account can use that: a session or a tunnel, with
+  no login, no key and no line in the terminal. `ControlMaster no` for the host
+  in `~/.ssh/config` rules it out. Upstream says `ControlMaster=auto` on the
+  command line, which overrides it; here the config says it, after the user's.
+  ssh then makes no socket and asks the server to take no further session.
+  - A tab with a shell is not asked about beforehand. ssh decides, and `loggedIn`
+    looks whether there is a socket (`Connection.isUnshared`). Without one there
+    are no files, no load and no "follow the terminal", and `ChannelRequests.ask`
+    refuses for all of them.
+  - Everything else runs with `-N`, for the sake of what goes over its
+    connection: SFTP tabs, port forwarding, desktops and Telnet through jump
+    hosts, a VNC tab's files. `start` asks `ssh -G` first and says no before
+    anybody has to log in. These were the easiest to join: the one session that
+    a server with `MaxSessions 1` allows was still to be had.
+  - `ask` and `autoask` hold as well. ssh then asks about each request, the app's
+    own included.
+  - Where it does not hold: ssh reads its config once more after
+    `CanonicalizeHostname`, and a `ControlMaster no` found only then comes after
+    our `auto`. And a target whose address is also one of its jump hosts' goes by
+    a name of its own (`assemble`), which no `Host` block of the user's matches.
+    In both cases the Files page still works, which is how to tell.
+  - Without a terminal on the server (`RequestTTY no`) the login does not show, so
+    such a tab goes on saying that it is connecting.
+  - A merge may bring upstream's command line back. The tests under "ControlMaster
+    no" in `ConnectionIntegrationTests` find out: they try to get onto such a
+    connection as another program would, and onto a shared one, to see that the
+    attempt is a good one.
 - **Snippets** (`SnippetStore`, beside `sessions.json`; in memory, with
   samples or none, whenever the tree is not the user's own). Sent with
   `SSHTerminalView.sendSnippet`, which marks them as a paste is: a
@@ -631,7 +661,8 @@ read from there, never stored on `Session`.
   `/private`, and every Return looked like a move. The shell's start
   calls `onLogin`, so the inspector turns to the files as after a server login. `TabMemory` keeps it as `local`.
 - **The Files page** rides the same connection (see the pitfall on
-  `ControlMaster` below), so it never asks for a password twice.
+  `ControlMaster` below), so it never asks for a password twice. Where the
+  connection is not shared, it says so.
 - **Login** is when ssh's control socket (`cm` in the work directory)
   appears: ssh opens it only once logged in to the target, after every jump
   host, host-key question and secret. `Connection` watches the directory with
@@ -640,6 +671,11 @@ read from there, never stored on `Session`.
   for a server without SFTP, not if the tab is no longer in front, and not from
   Snippets, which somebody chose. The screenshot kit turns it off
   (`-files.showAfterLogin NO`).
+  With `ControlMaster no` there is no socket to wait for, and the login shows in
+  the terminal: ssh reads it raw once its session runs. `lookForSession` looks
+  when something is printed. Raw alone says nothing, since a `ProxyCommand` may
+  ask for a code of its own and read that raw; ssh's also has `IGNPAR` set. Taking
+  a question for a login means reconnecting for ever where nobody got in.
 - **Tunnels** (`ConnectionStore+Forwarding.swift`) are an option of their
   own, as in MobaXterm: a tab never opens them. "Start Port Forwarding" gives
   **each tunnel its own connection** (`ssh -N`, kept in
@@ -1412,13 +1448,16 @@ These have each cost real time. They are not hypothetical.
   alias must stay the `Host` name; `user`/`port` are copied from `ssh -G`
   because Termstead's own block comes first and would override them. An empty
   key path means "let ssh choose".
-- **The Files page rides the terminal's connection.** The terminal's ssh is
-  started with `ControlMaster=auto` on the command line — not in the config,
-  which `sftp` reads too, and `-o` is not passed on to `ProxyJump` hops — and
-  `sftp` joins with `ControlMaster=no`, `BatchMode=yes`, `RemoteCommand=none`,
-  `RequestTTY=no`. A config with a `RemoteCommand` otherwise makes ssh refuse
-  the sftp subsystem. The control socket's temporary name adds 17 characters,
-  which must still fit the 104-byte socket path limit.
+- **The Files page rides the terminal's connection.** The terminal's ssh gets
+  its `ControlPath` on the command line, since `-o` is not passed on to
+  `ProxyJump` hops, and `ControlMaster auto` from the end of the generated
+  config: ssh takes the first value it finds, so there it is a default and on
+  the command line an order. The hops get `ControlMaster no` ahead of the user's
+  config. `sftp` reads the same file and joins with `ControlMaster=no`,
+  `BatchMode=yes`, `RemoteCommand=none`, `RequestTTY=no`. A config with a
+  `RemoteCommand` otherwise makes ssh refuse the sftp subsystem. The control
+  socket's temporary name adds 17 characters, which must still fit the 104-byte
+  socket path limit.
 - **A server may allow the terminal's session and no other** (`MaxSessions 1`).
   ssh then writes "channel 3: open failed: connect failed: open failed" to its
   terminal for each channel the app asks for. That was four lines over the prompt

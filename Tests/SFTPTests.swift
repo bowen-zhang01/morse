@@ -217,12 +217,13 @@ struct SFTPListingTests {
         print("SFTP_SORT_MS \(Int(Date().timeIntervalSince(start) * 1000)) for 10,000 files")
     }
 
-    /// The terminal's ssh is the master; the arguments must say so.
-    @Test func terminalArgumentsShareTheConnection() throws {
+    /// The terminal's ssh may be a master, and this is where. Whether it is one,
+    /// the config says (`theUsersConfigSaysWhetherAConnectionIsShared`).
+    @Test func terminalArgumentsSayWhereToShareTheConnection() throws {
         let plan = try SSHLaunch.plan(forAddress: "deploy@web")
         let arguments = plan.arguments(configPath: "/tmp/c", controlPath: "/tmp/sb-1/cm")
         #expect(arguments == ["-F", "/tmp/c", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2", "-o", "ClearAllForwardings=yes",
-                              "-o", "ForkAfterAuthentication=no", "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/sb-1/cm",
+                              "-o", "ForkAfterAuthentication=no", "-o", "ControlPath=/tmp/sb-1/cm",
                               "-o", "ControlPersist=no", plan.target.alias])
     }
 }

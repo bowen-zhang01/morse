@@ -56,6 +56,16 @@ struct ChannelRequestsTests {
         #expect(shown(output + "\r\n" + Self.line, requests) == output + "\r\n")
     }
 
+    /// Nothing the app has can ask over a connection that ssh keeps to itself.
+    @Test func aConnectionThatIsNotSharedIsNotAsked() throws {
+        let requests = ChannelRequests()
+        requests.connectionIsShared(false)
+        #expect(throws: SFTPError.notShared) { try requests.ask() }
+        requests.forgetRefusals()
+        #expect(throws: SFTPError.notShared) { try requests.ask() }
+        #expect(shown(Self.line, requests) == Self.line)
+    }
+
     @Test func aLineWithoutItsEndStays() throws {
         let requests = ChannelRequests()
         _ = try requests.ask()
