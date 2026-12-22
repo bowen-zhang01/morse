@@ -193,7 +193,7 @@ struct RDPEngineTests {
         #expect(!received.isEmpty)
         // An X.224 Connection Request each (TPDU code 0xE0), and no data.
         #expect(received.allSatisfy { $0.count > 5 && $0[0] == 0x03 && $0[5] == 0xE0 })
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(20)
         while ended == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
         #expect(ended?.code == 0x0002_000C)
         engine.close()
@@ -207,7 +207,9 @@ struct RDPEngineTests {
                                 0x02, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]
         var received: [[UInt8]] = []
         while received.count < 10 {
-            let header = read(fd, count: 4, seconds: 10)
+            // The engine of an app that is not in front runs at the lowest
+            // priority: on a busy Mac it took 20 s to get here, not 0.1.
+            let header = read(fd, count: 4, seconds: 60)
             guard header.count == 4 else { break }
             let length = Int(header[2]) << 8 | Int(header[3])
             received.append(header + read(fd, count: max(length - 4, 0), seconds: 10))
