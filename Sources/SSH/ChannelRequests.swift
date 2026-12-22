@@ -25,24 +25,36 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
     /// A server answers at once. What runs for longer was let in.
     private static let patience: Duration = .seconds(10)
 
+    private struct Request {
+        /// Until when a line about a refusal is put down to it.
+        let deadline: ContinuousClock.Instant
+        var isRefused = false
+    }
+
     private let lock = NSLock()
-    /// Until when a refusal is put down to each request.
-    private var waiting: [UUID: ContinuousClock.Instant] = [:]
+    private var waiting: [UUID: Request] = [:]
     private var refused = false
     private var granted = false
 
     static func == (lhs: ChannelRequests, rhs: ChannelRequests) -> Bool { lhs === rhs }
 
+    /// Whether the server has let none in, nor may be about to. How many sessions
+    /// it allows is settled when the connection begins.
+    private var letsNoneIn: Bool {
+        refused && !granted && !waiting.values.contains { !$0.isRefused && $0.deadline > .now }
+    }
+
+    /// One that was refused may be let in once those in its way are gone.
+    var mayLetInLater: Bool { lock.withLock { !letsNoneIn } }
+
     /// To be called before each request, and `answer` with what came of it.
     ///
-    /// Throws once the server has refused one and never granted any: how many
-    /// sessions it allows is settled when the connection begins, and each
-    /// further try is an error in its log.
+    /// Throws where there is no point: each try is an error in the server's log.
     func ask() throws -> UUID {
         try lock.withLock {
-            if refused && !granted { throw SFTPError.noSession }
+            if letsNoneIn { throw SFTPError.noSession }
             let request = UUID()
-            waiting[request] = .now + Self.patience
+            waiting[request] = Request(deadline: .now + Self.patience)
             return request
         }
     }
@@ -52,7 +64,10 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
             switch answer {
             case .granted: granted = true
             // The line in the terminal may still be on its way.
-            case .refused: refused = true; return
+            case .refused:
+                refused = true
+                waiting[request]?.isRefused = true
+                return
             case .none: break
             }
             waiting[request] = nil
@@ -70,9 +85,10 @@ final class ChannelRequests: Equatable, @unchecked Sendable {
     func withoutRefusals(_ output: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
         lock.withLock {
             guard !waiting.isEmpty else { return output }
-            waiting = waiting.filter { $0.value > .now }
+            waiting = waiting.filter { $0.value.deadline > .now }
             var output = output
-            while let oldest = waiting.min(by: { $0.value < $1.value }), let line = Self.refusal(in: output) {
+            while let oldest = waiting.min(by: { $0.value.deadline < $1.value.deadline }),
+                  let line = Self.refusal(in: output) {
                 output.removeSubrange(line)
                 waiting[oldest.key] = nil
             }

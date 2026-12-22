@@ -1429,9 +1429,13 @@ These have each cost real time. They are not hypothetical.
   of its own tunnels. After a refusal with nothing granted before, only "Try
   Again" asks again. With `MaxSessions 2`, which hardening guides suggest, there
   is room for one: the disks are asked for once the load is let in, or either
-  might get it. `LogLevel ERROR` for the terminal's ssh would have been one line,
-  but it hides the server's banner as well. Leave it out of a file for
-  `-sb-ssh-prefix` too, or what ssh writes is not there to be seen.
+  might get it. An SFTP tab has a connection to itself, so its files work with
+  `MaxSessions 1` too, but one request at a time: the server counts a session
+  until its process is gone, a moment after the client here, and refused about
+  half of what came in a row until `SFTPClient` sent it again.
+  `LogLevel ERROR` for the terminal's ssh would have been one line, but it hides
+  the server's banner as well. Leave it out of a file for `-sb-ssh-prefix` too,
+  or what ssh writes is not there to be seen.
 - **`sftp` quoting**: inside double quotes it takes `*`, `?` and `[`
   literally — escaping them left a real backslash in the name. Only `\` and
   `"` are escaped (`SFTPClient.quote`). The protocol cannot remove a folder

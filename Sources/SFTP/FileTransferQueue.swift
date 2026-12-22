@@ -666,7 +666,13 @@ final class FileTransferQueue {
                     let file = RemotePath.join(stage, name)
                     bytes = (try? FileManager.default.attributesOfItem(atPath: file)[.size] as? Int64) ?? 0
                 } else {
-                    bytes = (try? await target.list(stage).files.first { $0.name == name }?.size) ?? 0
+                    do {
+                        bytes = try await target.list(stage).files.first { $0.name == name }?.size ?? 0
+                    } catch SFTPError.noSession {
+                        // The transfer has the only session there is.
+                        browser?.updateActivity(id) { $0.state = .running(progress: nil) }
+                        return
+                    } catch { bytes = 0 }
                 }
                 guard !Task.isCancelled else { break }
                 let now = clock.now

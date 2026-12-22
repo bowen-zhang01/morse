@@ -351,9 +351,18 @@ struct SFTPClient: Equatable, Sendable {
             throw SFTPError.failed("SFTP paths containing line breaks are unsupported.")
         }
         let batch = commands.joined(separator: "\n") + "\n"
-        return try await executeReportingErrors(executable: Self.executable,
-                                                arguments: sharedOptions + options + ["-b", "-", alias],
-                                                input: batch)
+        let arguments = sharedOptions + options + ["-b", "-", alias]
+        // The server counts a session until its process is gone, a moment after
+        // the sftp here. Where it allows only a few, half of what was asked in a
+        // row was refused. Nothing of a refused one has run, so it can be sent again.
+        for pause in [50, 200, 500, 1000] {
+            do {
+                return try await executeReportingErrors(executable: Self.executable, arguments: arguments, input: batch)
+            } catch SFTPError.noSession where requests?.mayLetInLater == true {
+                try await Task.sleep(for: .milliseconds(pause))
+            }
+        }
+        return try await executeReportingErrors(executable: Self.executable, arguments: arguments, input: batch)
     }
 
     /// Runs off the main actor: a listing is quick, but a transfer is not.

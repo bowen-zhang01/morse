@@ -78,6 +78,9 @@ connects, and what it can do once connected, has not changed.
   The terminal leaves these lines out, the server is not asked over and over, and
   the inspector's Status and Files pages say what is missing and why. The load
   was "Reading…" for ever there, and on a server whose shell cannot read it.
+- An SFTP tab on such a server failed to upload about half of several files: the
+  server refused a request while it still counted the one before. A refused
+  request is sent again.
 - A window opened on the display that had the keyboard, not on the one it was
   left on.
 - Save, Rename and Delete Workspace, chosen from the menu bar with Settings in

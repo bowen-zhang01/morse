@@ -74,14 +74,26 @@ struct ChannelRequestsTests {
     @Test func aServerThatGrantsNoneIsNotAskedAgain() throws {
         let requests = ChannelRequests()
         let first = try requests.ask(), second = try requests.ask()
+        #expect(requests.mayLetInLater)
         requests.answer(first, .refused)
+        // The other may be let in, and have been in its way.
+        #expect(requests.mayLetInLater)
+        requests.answer(second, .refused)
+        #expect(!requests.mayLetInLater)
         #expect(throws: SFTPError.noSession) { try requests.ask() }
-        requests.forgetRefusals()
-        _ = try requests.ask()
 
-        // One was refused because others were open, so there is a point in asking.
-        requests.answer(first, .refused)
-        requests.answer(second, .granted)
+        requests.forgetRefusals()
+        let third = try requests.ask()
+        requests.answer(third, .refused)
+        #expect(throws: SFTPError.noSession) { try requests.ask() }
+    }
+
+    @Test func aServerThatHasLetOneInIsAskedAgain() throws {
+        let requests = ChannelRequests()
+        let first = try requests.ask(), second = try requests.ask()
+        requests.answer(first, .granted)
+        requests.answer(second, .refused)
+        #expect(requests.mayLetInLater)
         _ = try requests.ask()
     }
 

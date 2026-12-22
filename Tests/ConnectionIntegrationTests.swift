@@ -417,7 +417,25 @@ final class ConnectionIntegrationTests {
         await browser.load(directory.path)
         #expect(browser.problem == nil)
         #expect(browser.files.contains { $0.name == "hostkey" })
-        #expect(refusals == 0)
+
+        let folder = directory.appendingPathComponent("incoming")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        await browser.load(folder.path)
+        // Small ones, for the requests to follow each other closely, and one that
+        // takes long enough for its progress to be asked for.
+        var files = (0..<8).map { directory.appendingPathComponent("small-\($0).txt") }
+        for file in files { try Data(file.lastPathComponent.utf8).write(to: file) }
+        files.append(directory.appendingPathComponent("large.bin"))
+        try Data(count: 200_000_000).write(to: files[8])
+        browser.upload(files)
+        let hasFailed = { browser.activities.contains { if case .failed = $0.state { true } else { false } } }
+        try await awaitCondition(timeout: 60) { browser.visibleFiles.count == files.count || hasFailed() }
+        #expect(!hasFailed())
+        #expect(browser.problem == nil)
+        for file in files {
+            #expect(FileManager.default.contentsEqual(atPath: file.path,
+                                                      andPath: folder.appendingPathComponent(file.lastPathComponent).path))
+        }
     }
 
     /// Refused because the others were in use, a channel can be had later.
