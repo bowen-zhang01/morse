@@ -1557,11 +1557,24 @@ final class ProcessReaper: @unchecked Sendable {
 
     private func watch(_ pid: pid_t) {
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-        source.setEventHandler { [self] in finish(pid) }
+        source.setEventHandler { [self, weak source] in
+            if let source { finishExited(pid, source) }
+        }
         watching[pid] = source
         source.resume()
         // It may have exited before the watch began, and then nothing fires.
         finish(pid)
+    }
+
+    /// If it was on its way out as the watch began, macOS says at once that it has
+    /// exited, and may take a quarter of a second more to have it ready.
+    private func finishExited(_ pid: pid_t, _ source: any DispatchSourceProcess, pause: TimeInterval = 0.01) {
+        guard watching[pid] === source else { return }
+        finish(pid)
+        guard watching[pid] === source else { return }
+        queue.asyncAfter(deadline: .now() + pause) { [self] in
+            finishExited(pid, source, pause: min(pause * 2, 1))
+        }
     }
 
     /// Done once `waitpid` has it, or once there is nothing to collect —

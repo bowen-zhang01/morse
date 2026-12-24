@@ -239,6 +239,25 @@ final class ConnectionIntegrationTests {
         #expect(collected)
     }
 
+    /// As a tab closes, its ssh is told to go before the reaper watches it. macOS then
+    /// reports the exit up to a quarter of a second too early to collect anything.
+    @Test func aProcessOnItsWayOutIsCollectedToo() async throws {
+        var pids: [pid_t] = []
+        for pause in 0..<60 {
+            var pid: pid_t = 0
+            var arguments = [strdup("/bin/sleep"), strdup("30"), nil]
+            defer { arguments.forEach { free($0) } }
+            try #require(posix_spawn(&pid, "/bin/sleep", nil, nil, &arguments, environ) == 0)
+            pids.append(pid)
+            usleep(1500)
+            kill(pid, SIGTERM)
+            usleep(UInt32(pause * 10))
+            ProcessReaper.shared.end(pid)
+        }
+        try? await awaitCondition(timeout: 3) { pids.allSatisfy(isGone) }
+        #expect(pids.filter { !isGone($0) }.isEmpty)
+    }
+
     @Test func passphraseComesFromTheKeychain() async throws {
         try #require(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"))
         try await startServer(passphrase: "correct horse")

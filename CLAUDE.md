@@ -1209,6 +1209,14 @@ These have each cost real time. They are not hypothetical.
   another process's.
   `aClosedTabLeavesNoZombie` checks it — a zombie still answers
   `kill(pid, 0)`.
+- **A process on its way out is reported as gone before it can be collected.** Told
+  to watch one, macOS says at once that it has exited, and `waitpid` finds nothing
+  for up to a quarter of a second more. A tab's ssh gets its signal before the
+  reaper watches it, so this happened to about one closed tab in thirty: a zombie,
+  the rest of its process group not ended, and Quit waiting in vain.
+  `ProcessReaper.finishExited` looks again until it has it
+  (`aProcessOnItsWayOutIsCollectedToo`). One watched from its start is not reported
+  early.
 - **SwiftTerm's delegate protocols are not actor-isolated** (the package is
   Swift 5 mode) but call back on the main queue. The relay copies what it needs
   into locals and uses `MainActor.assumeIsolated`; capturing `self` there is a

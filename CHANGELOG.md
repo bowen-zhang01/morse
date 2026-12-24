@@ -81,6 +81,8 @@ it can do once connected, has not changed.
   network gone that went nowhere. Now it is gone half a second later at most.
 - Quitting left it to each ssh to end by itself. It now ends them all, those of
   other workspaces and of port forwarding too, and waits until they are gone.
+- Now and then a closed tab left its finished ssh behind as a dead process until
+  the app quit, and did not see to it that the one to its jump host was gone too.
 - A closed tab left its jump host connected in the background when
   `~/.ssh/config` shares connections (`ControlMaster` with `ControlPersist`).
 - `exit` on a Linux server ended the shell and not the connection while its load
