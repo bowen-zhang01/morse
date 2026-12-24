@@ -48,7 +48,8 @@
 - **Closed is disconnected.** Closing a tab ends its ssh at once, and with it
   the way through its jump hosts. Closing the window quits Morse, which ends
   everything: other workspaces' tabs and port forwarding too. It asks first
-  while something is connected.
+  while something is connected. Only a desktop that a command opened takes a
+  moment, in sight, until it is seen to be closed again.
 - **Split the window.** Two panes side by side or stacked, or four, from the
   toolbar. Each pane has its own tabs; drag a tab onto
   another pane's strip to move it there. Broadcast input types into every
@@ -117,6 +118,16 @@
   Upload/Download also work.
   VNC and SSH authenticate separately; the remote desktop's own clipboard
   continues to handle text.
+  A computer can keep screen sharing off until you need it: **Run a command over
+  SSH first**, in the VNC session's settings, takes a saved SSH session, a
+  command such as `sudo /usr/local/bin/open-screen`, and the text it prints once
+  the desktop can be reached. Connecting then runs it in the tab, where it can ask
+  for a password, and goes on to the desktop, directly and not over SSH. The
+  command stays running meanwhile. When you close the tab Morse presses Return in
+  it, waits for it to end, and checks that the port is closed; if there is any
+  doubt, the tab stays and a warning comes up. Quitting ends the command as well,
+  but checks nothing. Turning screen sharing off again is up to the command, both
+  when it ends and when it loses its terminal.
 - **Port forwarding.** Local, remote and SOCKS tunnels through every jump
   host on the way, started from a session's context menu on a connection of
   their own, with no terminal. Stop or start each one from the inspector.
@@ -324,6 +335,15 @@ with the original. New versions of that come in by merging its `main`.
   Edit commands use Command on a remote Mac and Control
   on Windows/Linux; Morse shortcuts stay local. Fast reduces colors;
   Balanced and Sharp preserve full color. No profile uses lossy JPEG.
+- A command that opens a VNC desktop has an SSH connection to itself, which no
+  other program can join, whatever your ssh config says. It runs only when you
+  connect: not when tabs reopen at launch, nor after a dropped connection. Morse
+  neither saves nor types the password it asks for, and keeps other programs
+  from reading the keyboard while it may ask for one. If the desktop then asks for
+  a password of its own in the tab, that goes to the Keychain only if you tick the
+  box. The command itself is plain text in `sessions.json`, and the tab shows it
+  before it runs; session files leave it out, and one found in a file is not
+  imported.
 - Terminal session logs are written only when you ask, to a folder you choose
   (`~/Documents/Morse Logs` at first), readable only by you.
 - Sessions and snippets are stored in `~/Library/Application Support/Termstead/`

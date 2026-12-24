@@ -231,10 +231,13 @@ struct PaneView: View {
                     .overlay { RDPQuestionView(desktop: desktop) }
             } else if let connection = connectionStore.active(in: pane), let desktop = connection.vnc {
                 VNCPane(connection: connection, desktop: desktop, theme: themeStore.scheme,
-                        font: themeStore.terminalFont(size: connection.fontSize), takesFocus: isFocused,
+                        font: themeStore.terminalFont(size: connection.fontSize),
+                        optionAsMeta: themeStore.optionAsMeta, takesFocus: isFocused,
                         onFocus: { connectionStore.focus(pane: pane) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { VNCQuestionView(desktop: desktop) }
+                    // A card of its own for each tab: what was chosen in one is
+                    // not to go for the next.
+                    .overlay { VNCQuestionView(desktop: desktop).id(connection.id) }
             } else if let connection = connectionStore.active(in: pane),
                       connection.kind.isFileBrowser, connection.isLoggedIn {
                 sftpContent(connection)

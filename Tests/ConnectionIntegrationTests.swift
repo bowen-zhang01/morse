@@ -51,7 +51,8 @@ final class ConnectionIntegrationTests {
     /// - Parameter linux: it answers the scripts that read a server's load, for
     ///   as long as they are asked: this Mac has no /proc.
     private func startServer(passphrase: String = "", sftp: Bool = true, sftpOnly: Bool = false,
-                             linux: Bool = false, maxSessions: Int = 10) async throws {
+                             linux: Bool = false, maxSessions: Int = 10, banner: String? = nil,
+                             terminals: Bool = true) async throws {
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path("hostkey")])
         try run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", passphrase, "-C", "termstead-test", "-f", path("clientkey")])
         try FileManager.default.copyItem(atPath: path("clientkey.pub"), toPath: path("authorized_keys"))
@@ -66,6 +67,8 @@ final class ConnectionIntegrationTests {
             *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
             esac
             """#.write(toFile: path("linux.sh"), atomically: true, encoding: .utf8)
+
+        try banner?.write(toFile: path("banner"), atomically: true, encoding: .utf8)
 
         // Ports are tried until sshd stays up: another process may hold one.
         for candidate in (0..<20).map({ _ in Int.random(in: 30000...60000) }) {
@@ -82,7 +85,9 @@ final class ConnectionIntegrationTests {
             MaxSessions \(maxSessions)
             \(sftp ? "Subsystem sftp /usr/libexec/sftp-server" : "")
             \(sftpOnly ? "ForceCommand internal-sftp\nPermitTTY no" : "")
+            \(terminals ? "" : "PermitTTY no")
             \(linux ? "ForceCommand /bin/sh \(path("linux.sh"))" : "")
+            \(banner == nil ? "" : "Banner \(path("banner"))")
             """
             try config.write(toFile: path("sshd_config"), atomically: true, encoding: .utf8)
             let process = Process()
@@ -1644,6 +1649,309 @@ final class ConnectionIntegrationTests {
         try? await awaitCondition(timeout: 2) { serverConnections.isEmpty }
         #expect(serverConnections.isEmpty)
         for connection in store.everyConnection { connection.close() }
+    }
+
+    // MARK: - A desktop that a command opens
+
+    /// A tab for the desktop of `computer`, whose command runs on the test's own
+    /// server. The user's config does what it can to have the connection shared
+    /// and other things run on it.
+    private func openDesktop(_ computer: GuardedDesktop, _ command: GuardedDesktop.Command, asksForLogin: Bool = false,
+                             closingTime: Duration = .seconds(10), checkingTime: Duration = .seconds(3)) throws
+        -> (Connection, ConnectionStore) {
+        var session = Session(id: "guarded", user: "", host: "127.0.0.1", port: computer.port, icon: .monitor, auth: .password)
+        session.kind = .vnc
+        session.vnc.allowNoAuth = !asksForLogin
+        session.vnc.opening = VNCOpening(sshSessionID: UUID(), command: computer.command(command), readyText: "Ready:")
+        let plan = try testConfig(SSHLaunch.plan(for: directSession(), sessions: [:]), batch: true, userConfig: """
+            Host 127.0.0.1
+              ControlMaster auto
+              ControlPath \(path("shared"))
+              ControlPersist yes
+              ForkAfterAuthentication yes
+            """)
+        let tab = Connection(sessionID: session.id, title: session.id, address: "", keyDescription: "",
+                             keychain: keychain, kind: .vnc)
+        let store = ConnectionStore()
+        store.add(tab)
+        tab.start(VNCLaunch(session: session, password: ""),
+                  opening: VNCOpeningLaunch(sessionName: "itest", plan: plan, command: computer.command(command),
+                                            readyText: "Ready:", closingTime: closingTime, checkingTime: checkingTime,
+                                            settlingTime: .milliseconds(500)))
+        return (tab, store)
+    }
+
+    /// As if the network had gone. What the command does about it is its own affair.
+    private func cutConnections() {
+        for process in serverConnections {
+            for child in children(of: process) { kill(child, SIGKILL) }
+            kill(process, SIGKILL)
+        }
+    }
+
+    /// Puts the tabs there are out of sight, in a workspace of their own.
+    private func park(_ store: ConnectionStore) throws -> UUID {
+        let appearance = ConnectionStore.WorkspaceLayout(sidebarWidth: 300, sidebarHidden: false, sidebarSide: "left",
+                                                         sidebarTab: "sessions", columns: 0.6, rows: 0.5)
+        store.saveWorkspace(name: "Elsewhere", appearance: appearance)
+        let id = try #require(store.workspaceID)
+        _ = store.switchWorkspace(nil, appearance: appearance,
+                                  sessions: SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: []))
+        return id
+    }
+
+    @Test func aCommandOpensTheDesktopAndItsTabClosesItAgain() async throws {
+        // The greeting is not the command's word that it is ready.
+        try await startServer(banner: "Ready: for anything.\n")
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .password)
+        defer { store.closeAll() }
+        guard await expectScreen(tab, contains: "Password:") else { return }
+        #expect(screen(tab).contains("Ready: for anything.") && screen(tab).contains("Running on “itest”"))
+        #expect(tab.access?.phase == .opening && tab.vnc?.phase == .ended("") && !computer.isOpen)
+        #expect(tab.mayAskForPassword)
+
+        tab.terminalView.send(txt: "swordfish\r")
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        #expect(tab.access?.phase == .open && computer.desktops == 1)
+        #expect(!screen(tab).contains("swordfish") && !tab.mayAskForPassword)
+        // The way in is the command's alone, whatever the user's config says.
+        let folder = URL(fileURLWithPath: try #require(tab.sftp).controlPath).deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["ssh_config"])
+        #expect(!FileManager.default.fileExists(atPath: path("shared")))
+        #expect(try canBeBorrowed(tab) == (session: false, tunnel: false))
+        #expect(logins == 1)
+
+        let ssh = tab.terminalView.process.shellPid
+        #expect(store.needsCloseConfirmation(tab.id, setting: true))
+        store.close(tab.id)
+        #expect(store.connections.count == 1 && tab.isClosingAccess && tab.vnc?.phase == .ended(""))
+        #expect(!store.needsCloseConfirmation(tab.id, setting: true), "it was asked about already")
+        try await awaitCondition(timeout: 10) { store.connections.isEmpty }
+        #expect(computer.endings == ["return"] && !computer.isOpen)
+        #expect(screen(tab).contains("Shut.") && screen(tab).contains("Port \(computer.port) on 127.0.0.1 is closed."))
+        #expect(isGone(ssh) && serverConnections.isEmpty)
+    }
+
+    /// Return is a request. Hanging up is what no command can overlook.
+    @Test func aCommandThatDoesNotEndIsHungUpOn() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .stuck, closingTime: .seconds(1))
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        let ssh = tab.terminalView.process.shellPid
+        store.close(tab.id)
+        // Not while somebody types: it may have asked for a password again.
+        for _ in 0..<5 {
+            #expect(tab.mayAskForPassword)
+            tab.terminalView.send(txt: "x")
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        #expect(tab.access?.phase == .closing && !isGone(ssh))
+        try await awaitCondition(timeout: 10) { store.connections.isEmpty }
+        #expect(computer.endings == ["hangup"] && !computer.isOpen)
+        #expect(screen(tab).contains("Hanging up."))
+        #expect(isGone(ssh) && serverConnections.isEmpty)
+    }
+
+    /// The command says nothing about it, so the app has to.
+    @Test func aDesktopLeftOpenIsNotLeftUnmentioned() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .careless, checkingTime: .seconds(1))
+        defer { store.closeAll() }
+        var problems: [String] = []
+        store.onLeftOpen = { problems.append("\($0.title): \($1)") }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        let other = Connection(sessionID: "other", title: "other", address: "", keyDescription: "")
+        store.add(other)
+        store.close(tab.id)
+        try await awaitCondition(timeout: 10) { !tab.state.isRunning }
+        let problem = "Port \(computer.port) on 127.0.0.1 is still open. Turn screen sharing off there."
+        #expect(tab.state == .failed(problem) && problems == ["guarded: \(problem)"])
+        #expect(tab.statusLabel == "Access may still be open" && screen(tab).contains("Connection closed (exit code 0)."))
+        #expect(computer.isOpen && store.connections.count == 2 && store.activeID == other.id)
+        // First there is something to look after.
+        tab.terminalView.send(txt: "\r")
+        try await Task.sleep(for: .seconds(2))
+        tab.terminalView.send(txt: "\r")
+        #expect(!tab.state.isRunning && logins == 1 && !screen(tab).contains("Press Return"))
+        store.close(tab.id)
+        #expect(store.connections.count == 1, "it was said, and the tab can go")
+    }
+
+    /// There, the tab that would have said so is gone.
+    @Test func aDesktopLeftOpenInADeletedWorkspaceIsMentionedToo() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .careless, checkingTime: .seconds(1))
+        defer { store.closeAll() }
+        var problems: [String] = []
+        store.onLeftOpen = { problems.append("\($0.title): \($1)") }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        let ssh = tab.terminalView.process.shellPid
+        store.deleteWorkspace(try park(store))
+        #expect(store.allTabs.isEmpty)
+        try await awaitCondition(timeout: 3) { isGone(ssh) && serverConnections.isEmpty }
+        try await awaitCondition(timeout: 10) { !problems.isEmpty }
+        #expect(problems == ["guarded: Port \(computer.port) on 127.0.0.1 is still open. Turn screen sharing off there."])
+        #expect(computer.isOpen)
+    }
+
+    /// After a change to its session a tab is connected anew, but not over this.
+    @Test func aDesktopLeftOpenIsNotOpenedOnceMore() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .careless, checkingTime: .seconds(1))
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        var session = Session(id: "guarded", user: "", host: "127.0.0.1", port: computer.port, icon: .monitor, auth: .password)
+        session.kind = .vnc
+        session.vnc.opening = VNCOpening(sshSessionID: UUID(), command: "open", readyText: "Ready:")
+        let sessions = SessionStore(tree: [], sessions: [:], selectedID: nil, pinnedIDs: [])
+        sessions.createSession(session, parentID: nil)
+        store.reconnect(sessionID: session.id, in: sessions)
+        #expect(tab.isClosingAccess)
+        try await awaitCondition(timeout: 10) { !tab.state.isRunning }
+        #expect(store.connections.count == 1 && store.connections.first === tab && tab.isLeftOpen)
+        // By now it is known.
+        store.reconnect(sessionID: session.id, in: sessions)
+        #expect(store.connections.count == 1 && store.connections.first !== tab)
+    }
+
+    @Test(arguments: [false, true])
+    func aPortThatClosesAMomentLaterIsWaitedFor(elsewhere: Bool) async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .slow)
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        store.close(tab.id)
+        if elsewhere { _ = try park(store) }
+        #expect(store.allTabs.count == 1 && tab.isClosingAccess)
+        try await awaitCondition(timeout: 10) { store.allTabs.isEmpty }
+        #expect(!computer.isOpen)
+        #expect(screen(tab).contains("is closed."))
+    }
+
+    @Test func aCommandThatFailsOpensNothingAndIsNotRunAgain() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .fails)
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { !tab.state.isRunning }
+        #expect(tab.state == .exited(code: 1) && screen(tab).contains("Not allowed."))
+        #expect(computer.desktops == 0 && tab.vnc?.phase == .ended(""))
+        try await Task.sleep(for: .seconds(3))
+        #expect(logins == 1, "only a person runs it again")
+        tab.terminalView.send(txt: "\r")
+        try await awaitCondition(timeout: 10) { logins == 2 }
+    }
+
+    /// With the connection goes the command, which closes the way. Coming back by
+    /// itself, as other desktops do, the tab would open it with nobody there.
+    @Test(arguments: [GuardedDesktop.Command.plain, .password])
+    func aLostConnectionIsNotMadeAgain(_ command: GuardedDesktop.Command) async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, command)
+        defer { store.closeAll() }
+        // On the desktop, or at the password.
+        try await awaitCondition(timeout: 20) {
+            command == .plain ? tab.vnc?.phase == .showing : screen(tab).contains("Password:")
+        }
+        cutConnections()
+        try await awaitCondition(timeout: 10) { !tab.state.isRunning }
+        #expect(tab.state == .exited(code: 255) && tab.vnc?.phase == .ended(""))
+        #expect(screen(tab).contains("Connection closed (exit code 255). Port \(computer.port) on 127.0.0.1 is closed."),
+                "\(screen(tab))")
+        // Somebody at the desktop goes on typing for a moment.
+        tab.terminalView.send(txt: "\r")
+        try await Task.sleep(for: .milliseconds(500))
+        tab.terminalView.send(txt: "\r")
+        #expect(!screen(tab).contains("Press Return"))
+        try await Task.sleep(for: .seconds(3))
+        #expect(logins == 1 && !computer.isOpen && computer.endings == (command == .plain ? ["hangup"] : []))
+        #expect(screen(tab).contains("Press Return to run this on “itest”: "))
+        tab.terminalView.send(txt: "\r")
+        try await awaitCondition(timeout: 10) { logins == 2 }
+    }
+
+    /// The desktop is what the way was opened for.
+    @Test func theWayIsClosedWhenTheDesktopEnds() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .plain, asksForLogin: true)
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.vnc?.loginQuestion != nil }
+        #expect(tab.vnc?.loginQuestion?.savesByDefault == false)
+        tab.vnc?.cancelLogin()
+        try await awaitCondition(timeout: 10) { !tab.state.isRunning }
+        #expect(tab.state == .exited(code: 0) && computer.endings == ["return"] && !computer.isOpen)
+        #expect(screen(tab).contains("Connection cancelled. Port \(computer.port) on 127.0.0.1 is closed."))
+        #expect(store.connections.count == 1 && serverConnections.isEmpty)
+    }
+
+    /// At the password there is nobody to wait for. The way may still open for a
+    /// moment, so the tab looks after ssh is gone.
+    @Test func aTabClosedBeforeTheDesktopOpensHangsUp() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .password)
+        defer { store.closeAll() }
+        guard await expectScreen(tab, contains: "Password:") else { return }
+        let ssh = tab.terminalView.process.shellPid
+        store.close(tab.id)
+        #expect(tab.isClosingAccess && !tab.mayAskForPassword)
+        try await awaitCondition(timeout: 3) { isGone(ssh) && serverConnections.isEmpty }
+        try await awaitCondition(timeout: 3) { store.connections.isEmpty }
+        #expect(computer.desktops == 0 && !computer.isOpen)
+    }
+
+    /// Where nothing was heard of a command, less is asked of a port that says nothing.
+    @Test func aCommandThatSaysNothingIsSeenToRun() async throws {
+        try await startServer()
+        let (tab, store) = try openDesktop(GuardedDesktop(in: directory), .silent)
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.didLogIn }
+        #expect(tab.access?.phase == .opening)
+    }
+
+    /// A server may give no terminal, and then ssh gives up. By that time it has asked
+    /// for the command, which runs with nobody there and no login to be seen.
+    @Test func aCommandThatNobodySawIsLookedAfterToo() async throws {
+        try await startServer(terminals: false)
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .careless, checkingTime: .seconds(1))
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { !tab.state.isRunning }
+        #expect(computer.isOpen && computer.desktops == 0)
+        #expect(tab.state == .failed("Port \(computer.port) on 127.0.0.1 is still open. Turn screen sharing off there."),
+                "\(screen(tab))")
+    }
+
+    /// Nor does the second try to close a tab wait, or the app's end.
+    @Test(arguments: [false, true])
+    func aSecondCloseOrQuittingHangsUpAtOnce(quitting: Bool) async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .stuck)
+        defer { store.closeAll() }
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        #expect(store.holdsDesktopOpen)
+        let ssh = tab.terminalView.process.shellPid
+        if quitting {
+            store.endAll()
+        } else {
+            store.close(tab.id)
+            #expect(tab.access?.phase == .closing)
+            store.close(tab.id)
+            #expect(tab.access?.phase == .checking)
+        }
+        try await awaitCondition(timeout: 3) { isGone(ssh) && serverConnections.isEmpty }
+        try await awaitCondition(timeout: 3) { computer.endings == ["hangup"] && !computer.isOpen }
+        if !quitting { try await awaitCondition(timeout: 5) { store.connections.isEmpty } }
     }
 }
 

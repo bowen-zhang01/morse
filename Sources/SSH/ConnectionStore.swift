@@ -207,14 +207,18 @@ final class ConnectionStore {
                 updateLoadWatches()
             }
         }
-        if let parked = parkedWorkspaces.removeValue(forKey: id) {
-            for tab in parked.tabs {
-                tab.close()
-                forgetForwards(ofClosed: tab)
-            }
-        }
+        if let parked = parkedWorkspaces.removeValue(forKey: id) { parked.tabs.forEach(closeUnseen) }
         workspaces.removeAll { $0.id == id }
         persistWorkspaces()
+    }
+
+    /// For a tab that is in no list any more. Its ssh ends now; whether the desktop
+    /// that a command opened is closed takes a moment longer to see, and is said if
+    /// it is not (`onLeftOpen`).
+    private func closeUnseen(_ tab: Connection) {
+        if tab.closeAccess(atOnce: true, then: { [weak self] _ in self?.closeUnseen(tab) }) { return }
+        tab.close()
+        forgetForwards(ofClosed: tab)
     }
 
     func switchWorkspace(_ id: UUID?, appearance: WorkspaceLayout, sessions: SessionStore) -> WorkspaceLayout? {
@@ -470,7 +474,9 @@ final class ConnectionStore {
     /// Double-click, Return, "Connect": brings the session's running tab to the
     /// front if there is one, and only otherwise opens another. `newTab` always
     /// opens another — a second shell on the same server is a normal thing to want.
-    func connect(sessionID: String, in store: SessionStore, newTab: Bool = false) {
+    /// `reopening` is for a tab that comes back by itself, which is no reason to
+    /// run a command on somebody's server: one that would waits to be asked.
+    func connect(sessionID: String, in store: SessionStore, newTab: Bool = false, reopening: Bool = false) {
         guard let session = store.session(sessionID) else { return }
         noteRecent(session)
         if !newTab, let existing = liveTab(for: session) {
@@ -479,7 +485,7 @@ final class ConnectionStore {
         }
         let connection = makeConnection(for: session)
         add(connection)
-        start(connection, session: session, in: store)
+        start(connection, session: session, in: store, reopening: reopening)
     }
 
     private func makeConnection(for session: Session) -> Connection {
@@ -488,7 +494,7 @@ final class ConnectionStore {
                    sessionIdentity: session.persistentID)
     }
 
-    private func start(_ connection: Connection, session: Session, in store: SessionStore) {
+    private func start(_ connection: Connection, session: Session, in store: SessionStore, reopening: Bool = false) {
         // Before it starts, so the log has the login too.
         if session.kind == .s3 {
             do {
@@ -515,7 +521,9 @@ final class ConnectionStore {
             do {
                 let tunnel = session.jumps.isEmpty ? nil : try Self.tunnelPlan(for: session, in: store)
                 if session.kind == .vnc {
-                    connection.start(VNCLaunch(session: session, password: password), tunnel: tunnel)
+                    connection.start(VNCLaunch(session: session, password: password), tunnel: tunnel,
+                                     opening: try Self.openingLaunch(for: session, in: store),
+                                     onRequest: reopening)
                     configureVNCFileAccess(connection, session: session, in: store)
                 } else {
                     connection.start(RDPLaunch(session: session, password: password), tunnel: tunnel)
@@ -530,6 +538,16 @@ final class ConnectionStore {
         } catch {
             connection.fail(String(describing: error))
         }
+    }
+
+    /// The command that opens the way to the session's desktop, if it takes one.
+    static func openingLaunch(for session: Session, in store: SessionStore) throws -> VNCOpeningLaunch? {
+        guard let opening = session.vnc.opening else { return nil }
+        if let problem = opening.problem { throw VNCOpeningError.unusable(problem) }
+        guard session.jumps.isEmpty else { throw VNCOpeningError.jumpHosts }
+        guard let ssh = store.sshSession(opening.sshSessionID) else { throw VNCOpeningError.missingSession }
+        return VNCOpeningLaunch(sessionName: ssh.id, plan: try launchPlan(for: ssh, in: store),
+                                command: opening.command, readyText: opening.readyText)
     }
 
     /// The saved SSH account supplies SFTP beside the VNC desktop, without an
@@ -548,7 +566,7 @@ final class ConnectionStore {
             connection.configureFileAccess(nil)
             return
         }
-        guard let ssh = store.sessions.values.first(where: { $0.persistentID == id && $0.kind == .ssh }) else {
+        guard let ssh = store.sshSession(id) else {
             connection.configureFileAccess(nil, problem: "The SSH session saved for file access is missing. Choose one in VNC Session Settings.")
             return
         }
@@ -622,6 +640,27 @@ final class ConnectionStore {
             connect(sessionID: sessionID, in: store, newTab: true)
             return
         }
+        // A command that opens a desktop is run in one tab, and in sight: the one in
+        // front if it is one of them, else one that is connected.
+        let here = [active].compactMap { $0 } + connections.filter(\.state.isRunning) + connections
+        let chosen = here.first { tab in old.contains { $0 === tab } }
+        // What it opened before is closed again first. A tab stays as it is if that
+        // may not be so.
+        let holding = old.filter(\.holdsAccess)
+        guard !holding.isEmpty else { return replace(old, for: session, in: store, chosen: chosen) }
+        for tab in holding {
+            _ = tab.closeAccess { [weak self] _ in
+                guard let self, !holding.contains(where: \.holdsAccess),
+                      let session = tab.sessionID.flatMap(store.session), tab.belongs(to: session) else { return }
+                let ready = old.filter { tab in
+                    allTabs.contains { $0 === tab } && !(tab.isLeftOpen && holding.contains { $0 === tab })
+                }
+                replace(ready, for: session, in: store, chosen: chosen)
+            }
+        }
+    }
+
+    private func replace(_ old: [Connection], for session: Session, in store: SessionStore, chosen: Connection?) {
         var replacements: [UUID: Connection] = [:]
         for previous in old {
             let fresh = makeConnection(for: session)
@@ -645,7 +684,8 @@ final class ConnectionStore {
             parkedWorkspaces[key] = parked
         }
         for previous in old {
-            if let fresh = replacements[previous.id] { start(fresh, session: session, in: store) }
+            guard let fresh = replacements[previous.id] else { continue }
+            start(fresh, session: session, in: store, reopening: previous !== chosen)
         }
         updateLoadWatches()
     }
@@ -707,13 +747,15 @@ final class ConnectionStore {
                 parked.tabs.removeAll { $0.id == id }
                 if parked.fronts[closing.pane] == id { parked.fronts[closing.pane] = nil }
                 parkedWorkspaces[key] = parked
-                closing.close()
-                forgetForwards(ofClosed: closing)
+                closeUnseen(closing)
                 return
             }
             return
         }
         let closing = connections[index]
+        // A desktop that a command opened is closed again first, in sight, and the
+        // tab stays if it may not be.
+        if closing.closeAccess(then: { [weak self] isClosed in if isClosed { self?.close(id) } }) { return }
         closing.close()
         detach(closing)
         updateLoadWatches()
@@ -792,7 +834,7 @@ final class ConnectionStore {
     /// A tab with ssh still running ends a session someone may be using; an
     /// exited one has nothing left to lose.
     func needsCloseConfirmation(_ id: UUID, setting: Bool) -> Bool {
-        setting && connections.contains { $0.id == id && $0.state.isRunning }
+        setting && connections.contains { $0.id == id && $0.state.isRunning && !$0.isClosingAccess }
     }
 
     var liveCount: Int { (allTabs + tunnels).filter(\.state.isRunning).count }
@@ -821,10 +863,20 @@ final class ConnectionStore {
 
     /// Told when a tab's ssh has logged in to its server.
     @ObservationIgnored var onLogin: (@MainActor (Connection) -> Void)?
+    /// Told when a command has ended and others may still be able to reach the
+    /// desktop it opened. The tab may be out of sight, or gone with its workspace.
+    @ObservationIgnored var onLeftOpen: (@MainActor (Connection, _ problem: String) -> Void)?
+
+    /// Such a command is running. Only closing its tab sees to it that the desktop is
+    /// closed again.
+    var holdsDesktopOpen: Bool { allTabs.contains(where: \.holdsAccess) }
 
     private func configureTab(_ connection: Connection) {
         wire(connection)
         connection.reconnectsAutomatically = reconnectsAutomatically
+        connection.onLeftOpen = { [weak self, weak connection] problem in
+            if let connection { self?.onLeftOpen?(connection, problem) }
+        }
         connection.onInput = { [weak self, weak connection] data in
             guard let self, let connection else { return }
             self.broadcast(data, from: connection)

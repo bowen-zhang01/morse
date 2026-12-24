@@ -88,13 +88,29 @@ struct SSHLaunchPlan: Equatable, Sendable {
     ///
     /// `tunnelOnly` is ssh's `-N`: the tunnels and no shell.
     func arguments(configPath: String, controlPath: String? = nil, tunnelOnly: Bool = false) -> [String] {
-        var arguments = ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
-                         "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no"]
+        var arguments = Self.options(configPath: configPath)
         if let controlPath {
             arguments += ["-o", "ControlPath=\(controlPath)", "-o", "ControlPersist=no"]
         }
         if tunnelOnly { arguments += ["-N", "-o", "RemoteCommand=none"] }
         return arguments + [target.alias]
+    }
+
+    /// The same, to run `command` in the terminal instead of a shell.
+    ///
+    /// It gets a connection to itself. Nobody else has anything to do on it, so
+    /// unlike a shell's it is not shared whatever the user's config says, nor
+    /// does it join one that is. After `--` ssh takes nothing for an option of
+    /// its own, however the command begins.
+    func arguments(configPath: String, running command: String) -> [String] {
+        Self.options(configPath: configPath)
+            + ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "RemoteCommand=none",
+               "-t", "--", target.alias, command]
+    }
+
+    private static func options(configPath: String) -> [String] {
+        ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
+         "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no"]
     }
 }
 

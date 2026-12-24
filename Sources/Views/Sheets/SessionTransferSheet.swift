@@ -93,7 +93,7 @@ struct SessionTransferSheet: View {
             }
             ValueRow("In the file", Self.counted(snapshot.sessions.count, "session"))
         } footer: {
-            FormNote("Folders, colors, jump hosts and tunnels are included, and sessions from other folders that serve as jump hosts. Private-key files, ssh config and shared folders are not copied: their paths are kept, so check them on the other Mac.")
+            FormNote("Folders, colors, jump hosts and tunnels are included, and sessions from other folders that serve as jump hosts. Private-key files, ssh config and shared folders are not copied: their paths are kept, so check them on the other Mac. Commands that open a VNC desktop are left out as well.")
         }
         Section {
             Toggle("Include saved passwords and key passphrases", isOn: $includePasswords)

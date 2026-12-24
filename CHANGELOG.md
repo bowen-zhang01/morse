@@ -9,9 +9,10 @@ the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 The interface is laid out anew after Apple's Human Interface Guidelines, nothing
-stays connected behind a tab or a window that is closed, and a server's
-connection can be kept to its terminal. Otherwise how the app connects, and what
-it can do once connected, has not changed.
+stays connected behind a tab or a window that is closed, a server's connection
+can be kept to its terminal, and a command can open a VNC desktop first.
+Otherwise how the app connects, and what it can do once connected, has not
+changed.
 
 ### Added
 
@@ -28,6 +29,12 @@ it can do once connected, has not changed.
   pinned ones before there are any.
 - Every control has a name for VoiceOver and Voice Control, and text keeps a
   contrast of 4.5:1, or 7:1 with Increase Contrast on.
+- A VNC session can run a command over SSH first, for a computer that keeps
+  screen sharing off until you need it. The command runs in the tab and asks
+  there for a password if it needs one; the desktop follows once it prints the
+  text you chose. Closing the tab ends the command, and the tab goes once the
+  port is seen to be closed. If there is any doubt, the tab stays and a warning
+  comes up.
 - `scripts/build-local.sh` builds the app and its remote desktop engines with
   the Command Line Tools alone, without Xcode, and `scripts/test-local.sh` runs
   the tests the same way.

@@ -550,6 +550,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = live == 1
             ? "A connection is still open. Quitting ends it."
             : "\(live) connections are still open. Quitting ends them."
+        if connectionStore.holdsDesktopOpen {
+            alert.informativeText += "\n\nA command keeps a desktop open. Close its tab first if you want \(appName) to check that the desktop is closed again."
+        }
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel

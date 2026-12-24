@@ -55,6 +55,11 @@ struct SessionSheet: View {
     @State private var vncFilePort = "22"
     @State private var vncFilePassword = ""
     @State private var vncFilePassphrase = ""
+    @State private var vncOpens = false
+    /// `nil` until one is chosen, also where the one chosen before is gone.
+    @State private var vncOpeningSession: UUID?
+    @State private var vncOpeningCommand = ""
+    @State private var vncOpeningText = ""
     /// The fixed size's fields, as typed; read into `rdp.display` on save.
     @State private var displayChoice: DisplayChoice = .fitTab
     @State private var fixedWidth = "1920"
@@ -192,6 +197,7 @@ struct SessionSheet: View {
             telnetSignIn
         case .vnc:
             address
+            vncAccess
             vncSignIn
             vncDesktop
             vncClipboard
@@ -362,6 +368,77 @@ struct SessionSheet: View {
     }
 
     // MARK: - VNC
+
+    /// See `VNCOpening`.
+    private var vncAccess: some View {
+        Section {
+            Toggle(isOn: runsCommandFirst) {
+                CaptionedLabel("Run a command over SSH first",
+                               "For a computer that keeps screen sharing off until you need it.")
+            }
+            if vncOpens {
+                Picker("Run on", selection: $vncOpeningSession) {
+                    if vncOpeningSession == nil { Text("None").tag(UUID?.none) }
+                    ForEach(sshSessions, id: \.persistentID) { Text($0.id).tag($0.persistentID) }
+                }
+                FormRow(label: "Command") {
+                    SBTextField(text: $vncOpeningCommand, placeholder: "sudo /usr/local/bin/open-screen",
+                                label: "Command", isMono: true)
+                }
+                FormRow(label: "Ready when it prints") {
+                    SBTextField(text: $vncOpeningText, placeholder: "Ready", label: "Ready when it prints", isMono: true)
+                }
+                if let vncOpeningProblem { FormProblem(vncOpeningProblem) }
+            }
+        } header: {
+            Text("Access")
+        } footer: {
+            if vncOpens {
+                VStack(alignment: .leading, spacing: 6) {
+                    FormNote("The command runs in the tab each time you connect, on an SSH connection of its own, and asks there for what it needs, such as a password. Once the text appears the desktop is connected, directly and not over SSH.")
+                    FormNote("When you close the tab, \(appName) presses Return in the command, waits for it to end and checks that the port is closed. The command itself has to close access when it ends, and when it loses its terminal.")
+                    FormNote("The command is saved as plain text: keep passwords out of it. Exported session files leave it out.")
+                }
+            }
+        }
+    }
+
+    private var runsCommandFirst: Binding<Bool> {
+        Binding(
+            get: { vncOpens },
+            set: { new in
+                vncOpens = new
+                guard new, vncOpeningSession == nil else { return }
+                // The same computer's, if there is one. Any other is a choice to
+                // make, not one to overlook.
+                let address = host.trimmingCharacters(in: .whitespaces)
+                vncOpeningSession = sshSessions.first { $0.host.caseInsensitiveCompare(address) == .orderedSame }?.persistentID
+            }
+        )
+    }
+
+    private var sshSessions: [Session] {
+        sessionStore.sessions.values.filter { $0.kind == .ssh && $0.persistentID != nil }
+            .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    private var vncOpening: VNCOpening? {
+        vncOpeningSession.map {
+            VNCOpening(sshSessionID: $0, command: vncOpeningCommand.trimmingCharacters(in: .whitespaces),
+                       readyText: vncOpeningText.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    private var vncOpeningProblem: String? {
+        guard let vncOpening else {
+            return sshSessions.isEmpty ? "There is no SSH session to run it on. Save one for that computer first."
+                : "Choose the SSH session to run it on."
+        }
+        guard !jumps.contains(where: { !$0.host.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return "This does not work with the jump hosts below. Remove one or the other."
+        }
+        return vncOpening.problem
+    }
 
     private var vncSignIn: some View {
         Section {
@@ -762,6 +839,7 @@ struct SessionSheet: View {
             && (!vncFileAccessEnabled || kind != .vnc ||
                 ((1...65535).contains(Int(vncFilePort) ?? 0)
                  && !vncFileAccess.user.trimmingCharacters(in: .whitespaces).isEmpty))
+            && (!vncOpens || kind != .vnc || vncOpeningProblem == nil)
     }
 
     // MARK: - Loading and saving
@@ -815,6 +893,12 @@ struct SessionSheet: View {
                 vncFileAccess = access
                 vncFilePort = String(access.port)
                 vncFileAccessEnabled = true
+            }
+            if let opening = session.vnc.opening {
+                vncOpens = true
+                vncOpeningSession = sessionStore.sshSession(opening.sshSessionID)?.persistentID
+                vncOpeningCommand = opening.command
+                vncOpeningText = opening.readyText
             }
             if case .fixed(let width, let height) = session.rdp.display {
                 displayChoice = .fixed
@@ -905,6 +989,7 @@ struct SessionSheet: View {
             vncFileAccess.keyPath = vncFileAccess.keyPath.trimmingCharacters(in: .whitespaces)
             vnc.fileAccess = vncFileAccessEnabled ? vncFileAccess : nil
             if vncFileAccessEnabled { vnc.fileSSHSessionID = nil }
+            vnc.opening = vncOpens ? vncOpening : nil
             session.vnc = vnc
         case .ssh:
             session.forwards = forwards

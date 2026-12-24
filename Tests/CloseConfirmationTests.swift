@@ -87,6 +87,36 @@ struct CloseConfirmationTests {
         #expect(store.connections.isEmpty)
     }
 
+    /// Wherever its tab is, and whatever else is asked just then. What somebody is
+    /// typing does not put it away.
+    @Test(arguments: [false, true])
+    func aDesktopLeftOpenIsSaidOverEverythingElse(overAQuestion: Bool) async throws {
+        let (store, tab) = storeWithOneTab()
+        defer { store.closeAll() }
+        let state = AppState()
+        let window = try await mainWindow(store, state).window
+        defer { window.close() }
+        if overAQuestion {
+            state.requestClose(tab.id, in: store, confirm: true)
+            _ = try await question(over: window)
+        }
+        let before = window.sheets
+        store.onLeftOpen?(tab, "Port 5900 on 192.0.2.7 is still open.")
+        for _ in 0..<80 where window.sheets == before { try await Task.sleep(for: .milliseconds(25)) }
+        let warning = try #require(window.sheets.first { !before.contains($0) })
+        #expect(window.attachedSheet === warning && warning.isVisible)
+        let words = try #require(warning.contentView).texts
+        #expect(words.contains("Access to “nas” may still be open"))
+        #expect(words.contains("Port 5900 on 192.0.2.7 is still open."))
+        try pressReturn(in: warning)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.sheets.contains(warning))
+        try button("OK", in: warning).performClick(nil)
+        for _ in 0..<80 where window.sheets.contains(warning) { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(window.sheets == before)
+        #expect(store.connections.count == 1)
+    }
+
     /// Nothing brings a workspace back, so it takes a click. The test's window
     /// has not got the keyboard, as when the command comes from the menu bar
     /// with Settings in front.
@@ -109,4 +139,8 @@ struct CloseConfirmationTests {
         #expect(store.workspaces.isEmpty)
         #expect(store.connections.count == 1, "its tabs stay open")
     }
+}
+
+private extension NSView {
+    var texts: [String] { ((self as? NSTextField).map { [$0.stringValue] } ?? []) + subviews.flatMap(\.texts) }
 }

@@ -231,6 +231,22 @@ struct MainView: View {
         alert.beginSheetModal(for: window, completionHandler: answer)
     }
 
+    /// Others may still be able to reach a desktop. Its tab need not be in sight, nor
+    /// this app, and there may be a question up already: a critical alert goes over
+    /// that, where an ordinary one would wait.
+    private static func warn(of problem: String, with title: String, over window: NSWindow?) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Access to “\(title)” may still be open"
+        alert.informativeText = problem
+        // On no key: what somebody is typing must not put it away unread.
+        alert.addButton(withTitle: "OK").keyEquivalent = ""
+        window.deminiaturize(nil)
+        alert.beginSheetModal(for: window)
+        NSApp.requestUserAttention(.criticalRequest)
+    }
+
     private var workspaceMenu: WorkspaceMenu? {
         guard !connectionStore.workspaces.isEmpty else { return nil }
         return WorkspaceMenu(perform: perform)
@@ -244,6 +260,9 @@ struct MainView: View {
                 await appState.showFiles(afterLoginOf: connection, in: connectionStore,
                                          opensFilesAfterLogin: themeStore.showFilesAfterLogin)
             }
+        }
+        connectionStore.onLeftOpen = { [appState] tab, problem in
+            Self.warn(of: problem, with: tab.title, over: appState.mainWindow)
         }
         if appState.applyLaunchRoute() == "appearance" { openSettings() }
         if !appState.didReopenTabs {
@@ -265,7 +284,9 @@ struct MainView: View {
             let panes = connectionStore.layout.paneCount
             for (index, id) in ids.enumerated() {
                 if panes > 1 { connectionStore.focus(pane: index % panes) }
-                connectionStore.connect(sessionID: id, in: sessionStore)
+                // Any program can leave the flag in the app's settings, which is not
+                // to run a command on the user's own servers.
+                connectionStore.connect(sessionID: id, in: sessionStore, reopening: storage.isTheUsersOwn)
             }
             if let first = ids.first,
                let tab = connectionStore.connections.first(where: { $0.sessionID == first }) {

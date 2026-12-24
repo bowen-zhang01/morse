@@ -167,6 +167,36 @@ struct VNCFileAccess: Hashable, Codable, Sendable {
     init() {}
 }
 
+/// A command that opens the way to a VNC desktop, run over SSH before the
+/// desktop is connected: for a computer that keeps screen sharing off until
+/// somebody asks for it.
+///
+/// It runs on the user's server in the user's name, so it only ever comes from
+/// the session's form. Session files leave it out, both ways (`SessionArchive`).
+struct VNCOpening: Hashable, Codable, Sendable {
+    /// The saved SSH session it runs on, by permanent identity: a name used
+    /// again must not send it to another computer.
+    var sshSessionID: UUID
+    var command: String
+    /// What the command prints once the desktop can be reached.
+    var readyText: String
+
+    /// Why it cannot be run as it stands.
+    var problem: String? {
+        if command.trimmingCharacters(in: .whitespaces).isEmpty { return "The command is missing." }
+        if readyText.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "The text that the command prints is missing."
+        }
+        // One line each, and nothing in them that does not show: what is run is
+        // what the form and the tab say.
+        let hidden = CharacterSet.controlCharacters.union(.newlines)
+        guard (command + readyText).unicodeScalars.allSatisfy({ !hidden.contains($0) }) else {
+            return "The command and the text it prints cannot contain line breaks or hidden characters."
+        }
+        return nil
+    }
+}
+
 /// How VNC presents the shared desktop, authenticates and transfers input.
 struct VNCOptions: Hashable, Codable, Sendable {
     enum Keyboard: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -202,6 +232,8 @@ struct VNCOptions: Hashable, Codable, Sendable {
     /// New sessions keep their SSH file access settings inside the VNC session.
     /// The saved-session link above remains readable for existing sessions.
     var fileAccess: VNCFileAccess? = nil
+    /// Run first, where the desktop has to be opened before it can be reached.
+    var opening: VNCOpening? = nil
 
     init() {}
     init(from decoder: any Decoder) throws {
@@ -218,6 +250,7 @@ struct VNCOptions: Hashable, Codable, Sendable {
         allowNoAuth = try values.decodeIfPresent(Bool.self, forKey: .allowNoAuth) ?? false
         fileSSHSessionID = try values.decodeIfPresent(UUID.self, forKey: .fileSSHSessionID)
         fileAccess = try values.decodeIfPresent(VNCFileAccess.self, forKey: .fileAccess)
+        opening = try values.decodeIfPresent(VNCOpening.self, forKey: .opening)
     }
 }
 

@@ -27,6 +27,7 @@ final class VNCDesktop {
         var user: String
         var problem: String?
         var canSave: Bool
+        var savesByDefault = true
     }
     private(set) var phase: Phase = .ended("")
     private(set) var size: CGSize?
@@ -159,8 +160,12 @@ final class VNCDesktop {
     }
     private func askLogin(problem: String?) {
         guard let launch = lastLaunch else { return }
+        // A desktop kept closed until a command opens it is guarded with care,
+        // and its password may well be the one the command asks for: kept here
+        // only for who says so.
         loginQuestion = LoginQuestion(host: launch.host, user: launch.user, problem: problem,
-                                       canSave: launch.passwordAccount != nil)
+                                       canSave: launch.passwordAccount != nil,
+                                       savesByDefault: launch.options.opening == nil)
     }
     func answerLogin(user: String, password: String, save: Bool) {
         guard loginQuestion != nil, var launch = lastLaunch else { return }
@@ -408,8 +413,10 @@ final class VNCDesktop {
     }
 
     private func startClipboard() {
-        guard lastLaunch?.options.clipboard == true else { return }
-        seenChange = -1
+        guard let options = lastLaunch?.options, options.clipboard else { return }
+        // What was copied before is offered as well, but for a desktop that a command
+        // opened: it may be the password that this asked for. ⌘V still sends it.
+        seenChange = options.opening == nil ? -1 : pasteboard.changeCount
         offerClipboard()
         updateClipboardFocus()
         clipboardWatch = Task { [weak self] in

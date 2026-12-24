@@ -85,9 +85,10 @@ private struct MachineHeader: View {
 extension Connection {
     var statusLabel: String {
         switch state {
+        case .running where isClosingAccess: "Closing access…"
         case .running: tileStatus == .connected ? "Connected" : "Connecting…"
         case .exited: tileStatus == .failed ? "Connection lost" : "Disconnected"
-        case .failed: "Could not connect"
+        case .failed: isLeftOpen ? "Access may still be open" : "Could not connect"
         }
     }
 

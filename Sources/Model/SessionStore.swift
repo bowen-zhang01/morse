@@ -267,6 +267,12 @@ final class SessionStore {
 
     func session(_ id: String) -> Session? { sessions[id] }
 
+    /// The SSH session that a link of another session's means, whatever it is
+    /// called by now.
+    func sshSession(_ identity: UUID) -> Session? {
+        sessions.values.first { $0.persistentID == identity && $0.kind == .ssh }
+    }
+
     func setVNCFileSSHSession(_ vncID: String, sshID: UUID?) {
         guard var session = sessions[vncID], session.kind == .vnc else { return }
         session.vnc.fileSSHSessionID = sshID

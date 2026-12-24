@@ -1,11 +1,11 @@
-import Foundation
+import AppKit
 import IOSurface
 import Testing
 @testable import Termstead
 
 /// A deliberately small RFB peer checks legacy security and malformed
 /// framebuffer sizes without depending on a desktop server's behavior.
-private final class VNCFakeServer: @unchecked Sendable {
+final class VNCFakeServer: @unchecked Sendable {
     enum Scenario: Sendable, Equatable {
         case legacyNoAuth, rawFrame, oversized, cursorShapes, unsafeVeNCrypt, partialFrame
         case disabledEncoding(UInt32)
@@ -15,23 +15,32 @@ private final class VNCFakeServer: @unchecked Sendable {
     private var initialized = false
     private var keys: [UInt32] = []
     private var pointerCount = 0
+    private var texts: [String] = []
     private var partial = false
     private var closed = false
     private var updates = 0
     var receivedKeys: [UInt32] { lock.withLock { keys } }
     var receivedPointers: Int { lock.withLock { pointerCount } }
+    var receivedTexts: [String] { lock.withLock { texts } }
     var receivedClientInit: Bool { lock.withLock { initialized } }
     var hasPartialFrame: Bool { lock.withLock { partial } }
     var isClosed: Bool { lock.withLock { closed } }
     var updateRequests: Int { lock.withLock { updates } }
     let socket: FileHandle
 
-    init(_ scenario: Scenario) throws {
+    /// The client's end is `socket`, unless a client has connected already:
+    /// then `descriptor` is this server's end.
+    init(_ scenario: Scenario, on descriptor: Int32? = nil, patience: Int = 3) throws {
         var descriptors: [Int32] = [0, 0]
-        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else { throw CocoaError(.fileReadUnknown) }
-        socket = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
+        if let descriptor {
+            descriptors[1] = descriptor
+            socket = .nullDevice
+        } else {
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else { throw CocoaError(.fileReadUnknown) }
+            socket = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
+        }
         let fd = descriptors[1]
-        var timeout = timeval(tv_sec: 3, tv_usec: 0)
+        var timeout = timeval(tv_sec: patience, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -146,6 +155,10 @@ private final class VNCFakeServer: @unchecked Sendable {
                     case 5:
                         _ = try read(5)
                         lock.withLock { pointerCount += 1 }
+                    case 6:
+                        let length = try read(7).suffix(4).reduce(0) { $0 << 8 | Int($1) }
+                        let text = String(decoding: try read(length), as: UTF8.self)
+                        lock.withLock { texts.append(text) }
                     default: return
                     }
                 }
@@ -399,6 +412,40 @@ struct VNCProtocolTests {
         engine.connect(settings, socket: peer.socket)
         await wait { ended }
         #expect(ended && !peer.receivedClientInit)
+    }
+    /// What was copied last may be the password that a command has just asked for, to
+    /// open the desktop. Asked to paste it, the desktop gets it all the same.
+    @Test(arguments: [false, true])
+    func whatWasCopiedBeforeIsNotOfferedToADesktopThatACommandOpened(_ isOpened: Bool) async throws {
+        let peer = try VNCFakeServer(.rawFrame)
+        let desktop = VNCDesktop()
+        defer { desktop.stop() }
+        let pasteboard = NSPasteboard(name: .init("termstead-clipboard-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        func copy(_ text: String) {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+        copy("swordfish")
+        desktop.pasteboard = pasteboard
+        desktop.hasKeyboard = { true }
+        var settings = launch(allowNone: true)
+        settings.options.receiveClipboard = false
+        if isOpened { settings.options.opening = VNCOpening(sshSessionID: UUID(), command: "open", readyText: "Ready") }
+        desktop.start(settings) { peer.socket }
+        await wait { desktop.phase == .showing }
+        try #require(desktop.phase == .showing)
+        if isOpened {
+            // Longer than from one look at the clipboard to the next.
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(peer.receivedTexts.isEmpty)
+            desktop.edit(0x76)
+        }
+        await wait { !peer.receivedTexts.isEmpty }
+        #expect(peer.receivedTexts == ["swordfish"])
+        copy("something else")
+        await wait { peer.receivedTexts.count > 1 }
+        #expect(peer.receivedTexts == ["swordfish", "something else"])
     }
     @Test(arguments: [false, true])
     func incomingClipboardIsFilteredInTheEngine(_ receive: Bool) async throws {

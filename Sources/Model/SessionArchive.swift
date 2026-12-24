@@ -86,10 +86,21 @@ enum SessionArchive {
         var unsupportedCount: Int
     }
 
+    /// A file may come from anybody, and connecting to a session from one must
+    /// not run what they wrote on a server of the user's. So a command that opens
+    /// a desktop is not taken from a file; nor is it put into one, where it would
+    /// only tell others how that computer is guarded.
+    private static func withoutCommands(_ session: Session) -> Session {
+        var session = session
+        session.vncOptions?.opening = nil
+        return session
+    }
+
     static func document(_ snapshot: SessionSnapshot, credentials: [Credential] = []) throws -> Document {
         let records = try snapshot.sessions.map { session in
-            Record(type: session.kind.rawValue,
-                   settings: try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(session)))
+            let session = withoutCommands(session)
+            return Record(type: session.kind.rawValue,
+                          settings: try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(session)))
         }
         return Document(groups: snapshot.tree, sessions: records, pinnedIDs: snapshot.pinnedIDs,
                         collapsedGroupIDs: snapshot.collapsedGroupIDs, credentials: credentials)
@@ -215,7 +226,7 @@ enum SessionArchive {
                 throw Problem.invalid("Invalid SSH file access settings.")
             }
             names.insert(name)
-            sessions.append(session)
+            sessions.append(withoutCommands(session))
         }
         var groupIDs: Set<String> = []
         var placed: Set<String> = []

@@ -15,13 +15,13 @@ https://github.com/pkhorenyan/termstead) in December 2026, with its interface
 laid out anew after Apple's Human Interface Guidelines (see "The interface").
 How it connects — `Sources/SSH`, `SFTP`, `S3`, `RDP`, `VNC`, the helpers and the
 engines — is upstream's, all but untouched except for how a connection ends (see
-"Nothing stays connected"), for who may join it (see "Nobody joins a connection")
-and for what a server refuses (`ChannelRequests`), and upstream releases every
-few days, so its work is worth merging: add it as a remote, `git fetch`, merge
-its `main`. Expect conflicts in `Sources/Views`, `Sources/Theme` and
-`Sources/Window`. Take over what upstream changed in behaviour there, not its
-layout; a new upstream view written with `SBFont` and `Theme` tokens lands on
-the system's type and colors by itself.
+"Nothing stays connected"), for who may join it (see "Nobody joins a connection"),
+for what a server refuses (`ChannelRequests`) and for desktops that a command
+opens (`VNCAccess`), and upstream releases every few days, so its work is worth
+merging: add it as a remote, `git fetch`, merge its `main`. Expect conflicts in
+`Sources/Views`, `Sources/Theme` and `Sources/Window`. Take over what upstream
+changed in behaviour there, not its layout; a new upstream view written with
+`SBFont` and `Theme` tokens lands on the system's type and colors by itself.
 
 "Pavel" below is upstream's author. Where a rule is about what he asked for, it
 is why upstream works that way; where one speaks of him as the person the work
@@ -426,6 +426,56 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
   password `lab`. `lab-vnc`, `lab-vnc-tls` (self-signed X.509) and
   `lab-vnc-via-bastion` are sample sessions. Only rebuilding the VNC image is
   needed for entrypoint changes; do not discard the cached RDP base.
+- **A command can open the desktop first**, for a computer that keeps screen
+  sharing off until somebody needs it: `VNCOpening` in the session's options,
+  `VNCAccess` for one run of it. `Connection` runs it in the tab's terminal, on a
+  saved SSH session linked by its permanent identity, looks for the ready text in
+  what it prints, and then connects to the session's own host and port, directly.
+  It is meant to be safe first and convenient second:
+  - It has a connection to itself (`SSHLaunchPlan.arguments(configPath:running:)`):
+    `ControlMaster=no` and `ControlPath=none` are orders on the command line here,
+    since nothing of the app's needs to go over it.
+  - It runs only when a person asks for it, and in one tab. One that comes back at
+    launch, or with its workspace, or is opened by `-sb-connect` over the user's own
+    tree, only offers to run it, and so does one whose command is over. Just the
+    desktop itself is tried again, for as long as the command runs. Return counts
+    once the offer stands in the terminal (`offerCommand`), 1.5 s after the last
+    key: what somebody was typing into a desktop as it ended arrives there.
+  - The ready text counts from the login on. Before it, the server's banner could
+    say the same.
+  - Closing the tab sends Return and waits, in sight, then hangs up. Closing it once
+    more hangs up at once, and so does deleting its workspace. Save & Reconnect
+    closes what is open before it opens anything.
+  - Neither the command's last words nor its exit code say that the way is closed,
+    so the port has the last word (`VNCAccess.check`). What that is worth depends on
+    how the command ended (`Ending`). Silence is a closed port behind a firewall,
+    but after a lost connection it may be a computer out of reach. "Refused" proves
+    nothing on another network, where the address may be another computer's
+    (`findOrigins`). And a command cut off before it was ready may get there after
+    all, so the port is looked at two seconds later.
+  - While there is doubt the tab stays, in red, and Return does nothing in it. It
+    may be out of sight, or gone with its workspace: hence the alert (`onLeftOpen`),
+    which goes over any question that is up.
+  - Quitting, or closing the window, ends the command and looks at nothing, or Quit
+    would have to wait for a server. The question before it says so.
+  - ssh asks for the terminal and for the command at once. If the server gives no
+    terminal (`PermitTTY no`) it gives up, with no login to be seen and the command
+    running. A connection that ends "before the login" is looked after like any.
+  - The app neither keeps nor types a password for the command. While it may be
+    asking, to open the way or to close it, `SecureTyping` keeps the keyboard from
+    other programs. That switch is the whole computer's, and macOS counts how often
+    it was turned: only `SecureTyping` may touch it.
+  - The same password may be in the clipboard, or the desktop's own. So what was
+    copied before is not offered to such a desktop (`startClipboard`), and "Save to
+    Keychain" starts out off.
+  - Session files never carry the command, out or in (`SessionArchive`): one that
+    somebody else wrote would run on the user's servers.
+  - No jump hosts: the tab has one ssh, and it is the command's.
+  - Two tabs on one such computer know nothing of each other. The port that one
+    finds open may be held by the other.
+  `VNCAccessTests` covers it without a server. The tests under "A desktop that a
+  command opens" in `ConnectionIntegrationTests` run a command on their own sshd;
+  it opens and closes a real port (`GuardedDesktop`), and misbehaves on request.
 - `VNCSessionTests`, `VNCProtocolTests` and `VNCLabTests` cover persistence,
   encrypted transfer, legacy authentication policy, malformed dimensions,
   pixels, real connections and reconnects, jump hosts, keyboard and clipboard.
@@ -511,7 +561,7 @@ scripts/release.sh 0.2.0
 | `Sources/Views/Files/` | `FilesPanel`, the inspector's Files page, and the file browser it shares with SFTP and S3 tabs |
 | `Sources/Views/Snippets/` | `SnippetsPanel`, the inspector's Snippets page (the form is `Sheets/SnippetSheet`) |
 | `Sources/Views/Settings/` | `SettingsView`, four panes in macOS's own Settings scene |
-| `Sources/Window/` | `WindowConfigurator` (light or dark, and the frame to come back to), `ColumnWidthLink` (the split view's column widths, read and set), `FormWindow` (the forms, as movable child windows), `AppModal` (app-modal running for the forms) and `MainWindowClosing` (the main window's close button quits) |
+| `Sources/Window/` | `WindowConfigurator` (light or dark, and the frame to come back to), `ColumnWidthLink` (the split view's column widths, read and set), `FormWindow` (the forms, as movable child windows), `AppModal` (app-modal running for the forms), `MainWindowClosing` (the main window's close button quits) and `SecureTyping` (macOS's secure keyboard entry, while a terminal asks for a secret) |
 | `Sources/Components/` | `MachineTile`, `RowSelection` (a selected row, with and without the keyboard), `EmptyNotice` (what an empty page says), `QuestionCard` (what a tab asks: a login, a certificate), `AddressLine`, small controls |
 | `Resources/` | `Info.plist`, bundled fonts and their licences, asset catalogue |
 | `docs/images/` | The README's screenshots |
@@ -557,18 +607,20 @@ read from there, never stored on `Session`.
 - **Host keys** are ssh's business: the first connection to a server asks yes/no
   in the terminal, against the real `known_hosts`.
 - **Closed tabs** keep their output. Press Return to reconnect.
-- **Nothing stays connected** behind a closed tab, a closed window or an app that
-  has quit. This fork's owner insists on it, so it comes before a clean goodbye.
-  `Connection.close` hands ssh to `ProcessReaper.end`: `SIGTERM`, `SIGKILL` if it
-  is still there half a second later, then whatever is left of its process group,
-  such as the ssh to a jump host. Closing the main window quits
-  (`MainWindowClosing`); quitting closes every connection, other workspaces' tabs
-  and the tunnels included, and waits until all are gone. The generated config
-  says `ControlMaster no` for the jump hosts and the command line
-  `ForkAfterAuthentication=no`, since the user's own config may have ssh go on in
-  the background. After `exit` the load's two channels are closed, or ssh would
-  stay connected for them. A local shell is only hung up, as in Terminal: it may
-  have its history to save. The tests under "Nothing stays connected" in
+- **Nothing stays connected** behind a closed tab, a closed window or an app
+  that has quit. This fork's owner insists on it, so it comes before a clean
+  goodbye. `Connection.close` hands ssh to `ProcessReaper.end`: `SIGTERM`,
+  `SIGKILL` if it is still there half a second later, then whatever is left of
+  its process group, such as the ssh to a jump host. Closing the main window
+  quits (`MainWindowClosing`); quitting closes every connection, other
+  workspaces' tabs and the tunnels included, and waits until all are gone. The
+  generated config says `ControlMaster no` for the jump hosts and the command
+  line `ForkAfterAuthentication=no`, since the user's own config may have ssh go
+  on in the background. After `exit` the load's two channels are closed, or ssh
+  would stay connected for them. A local shell is only hung up, as in Terminal:
+  it may have its history to save. A desktop that a command opened is the one
+  tab that does not go at once: it stays in sight until the way is closed (see
+  "VNC"). The tests under "Nothing stays connected" in
   `ConnectionIntegrationTests` look at both ends, the processes here and the
   server's connections. Run them after every merge from upstream.
 - **Nobody joins a connection** that the user's config keeps to its terminal.

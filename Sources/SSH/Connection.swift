@@ -106,6 +106,19 @@ final class Connection: Identifiable {
     private(set) var fileAccessTitle: String?
     private(set) var fileAccessProblem: String?
     @ObservationIgnored private var vncLaunch: VNCLaunch?
+    /// The command to run before the desktop can be reached, for a session that
+    /// has one, and what it holds open for as long as it runs.
+    @ObservationIgnored private var vncOpening: VNCOpeningLaunch?
+    private(set) var access: VNCAccess?
+    /// The command is over, and others may still be able to reach its desktop.
+    private(set) var isLeftOpen = false
+    /// Told of that, wherever the tab is, with the reason.
+    @ObservationIgnored var onLeftOpen: (@MainActor (_ problem: String) -> Void)?
+    /// Told once the way to the desktop is closed, or that it may not be.
+    @ObservationIgnored private var onAccessClosed: (@MainActor (_ isClosed: Bool) -> Void)?
+    /// Return runs the command, and the terminal says so: see `offerCommand`.
+    @ObservationIgnored private var offersCommand = false
+    @ObservationIgnored private var offer: Task<Void, Never>?
     /// What the RDP tab connected with, to reconnect with on Return.
     @ObservationIgnored private var desktopLaunch: RDPLaunch?
     /// The ssh that carries it through its jump hosts; `nil` for a desktop
@@ -168,8 +181,13 @@ final class Connection: Identifiable {
         self.relay = relay
         terminalView.processDelegate = relay
         terminalView.onInputWhileStopped = { [weak self] data in
+            guard let self else { return }
             // Return on a closed tab reconnects, as the closing line says.
-            if data.contains(13) { self?.restart() }
+            if vncOpening != nil, !offersCommand || data != [13] {
+                offerCommand()
+            } else if data.contains(13) {
+                restart()
+            }
         }
         terminalView.onReturnWhileRunning = { [weak self] in
             // A `cd` takes effect on Return; the Files tab may want to follow.
@@ -179,11 +197,14 @@ final class Connection: Identifiable {
             self?.onInput?(data)
             // `exit` and ⌃D.
             if data.contains(13) || data.contains(4) { self?.shellMayHaveEnded() }
+            // Somebody is answering a question of the command's.
+            if self?.access?.phase == .closing { self?.awaitAccessEnd() }
         }
         terminalView.onUserPaste = { [weak self] text in self?.onPaste?(text) }
         terminalView.onOutput = { [weak self] data in
             self?.log?.append(Array(data))
             self?.lookForSession()
+            self?.lookForAccess(in: data)
         }
         desktop?.log = { [weak self] line in
             self?.terminalView.feed(text: "\u{1b}[2m\(line)\u{1b}[0m\r\n")
@@ -254,13 +275,28 @@ final class Connection: Identifiable {
         }
     }
 
-    func start(_ launch: VNCLaunch, tunnel: SSHLaunchPlan? = nil) {
+    /// With an `opening`, a command on the server has to open the way to the
+    /// desktop first. `onRequest` leaves that until somebody asks for it.
+    func start(_ launch: VNCLaunch, tunnel: SSHLaunchPlan? = nil, opening: VNCOpeningLaunch? = nil,
+               onRequest: Bool = false) {
         guard !didClose, let vnc else { return }
         vncLaunch = launch
         desktopTunnel = tunnel
+        vncOpening = opening
         desktopEndReason = nil
+        isLeftOpen = false
+        offersCommand = false
+        offer?.cancel()
+        if opening != nil, onRequest {
+            state = .exited(code: nil)
+            say("Not connected.")
+            offerCommand()
+            return
+        }
         state = .running
-        if let tunnel {
+        if let opening {
+            openAccess(opening, to: launch)
+        } else if let tunnel {
             let route = (tunnel.hops + [tunnel.target]).map(\.host).joined(separator: " → ")
             terminalView.feed(text: "\u{1b}[2mOpening a tunnel through \(route)…\u{1b}[0m\r\n")
             start(tunnel)
@@ -269,6 +305,113 @@ final class Connection: Identifiable {
                 try await RDPSocket.connect(host: launch.host, port: launch.port, responsiveKeepalive: true)
             }
         }
+    }
+
+    // MARK: - A desktop that a command opens (see `VNCAccess`)
+
+    /// Says that Return runs the command, and from then on it does. That takes a
+    /// moment in which nobody types: when a desktop ends, what was meant for it
+    /// arrives here, and a Return among that is no answer.
+    private func offerCommand() {
+        offer?.cancel()
+        offersCommand = false
+        // Where the way may still be open, there is first something to look after.
+        guard let opening = vncOpening, !isLeftOpen else { return }
+        offer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self, !state.isRunning, !didClose else { return }
+            offersCommand = true
+            say("Press Return to run this on “\(opening.sessionName)”: \(opening.command)")
+        }
+    }
+
+    /// Runs the command in the tab's terminal, where it can ask for what it
+    /// needs and shows what it does.
+    private func openAccess(_ opening: VNCOpeningLaunch, to launch: VNCLaunch) {
+        access = VNCAccess(opening, host: launch.host, port: launch.port)
+        protectTyping()
+        say("Running on “\(opening.sessionName)”: \(opening.command)")
+        say("The desktop is connected once that prints “\(opening.readyText)”.")
+        start(opening.plan)
+        guard state.isRunning else { return }
+        access?.watchForLogin { [weak self] in
+            self?.lookForSession()
+            return self?.isLoggedIn != false
+        }
+    }
+
+    /// Only once ssh is logged in. Until then the output is ssh's own, or a
+    /// greeting of the server's.
+    private func lookForAccess(in output: ArraySlice<UInt8>) {
+        guard isLoggedIn, let access, access.opens(with: output), let vnc, let launch = vncLaunch else { return }
+        vnc.start(launch) { try await VNCAccess.connect(host: launch.host, port: launch.port) }
+    }
+
+    /// From when the command is run until the way is known to be closed again.
+    var holdsAccess: Bool { state.isRunning && access != nil }
+
+    /// Whether the command may be asking for the password that rules its computer,
+    /// to open the way or to close it.
+    var mayAskForPassword: Bool { holdsAccess && (access?.phase == .opening || access?.phase == .closing) }
+
+    private func protectTyping() {
+        SecureTyping.shared.protect(terminalView) { [weak self] in self?.mayAskForPassword == true }
+    }
+
+    /// The command is waiting for Return to close the way again.
+    private func closeAccess() {
+        guard let access, access.phase == .open else { return }
+        stopFileAccess()
+        vnc?.stop(keepLinuxFilesConfiguration: true)
+        say("Closing access: Return sent to the command.", apart: true)
+        terminalView.process.send(data: [13])
+        awaitAccessEnd()
+        protectTyping()
+    }
+
+    private func awaitAccessEnd() {
+        access?.awaitEnd { [weak self] in
+            self?.say("The command has not ended. Hanging up.", apart: true)
+            self?.hangUp()
+        }
+    }
+
+    /// For a tab that is to close: sees to the way to its desktop first, and tells
+    /// `done` whether it is closed. `atOnce`, or when it is asked again, ssh ends
+    /// without waiting for the command. `false` if there is nothing to see to.
+    func closeAccess(atOnce: Bool = false, then done: @escaping @MainActor (_ isClosed: Bool) -> Void) -> Bool {
+        lookForSession()
+        guard let access, holdsAccess else { return false }
+        let isAskedAgain = onAccessClosed != nil
+        onAccessClosed = done
+        switch access.phase {
+        case .open where !atOnce: closeAccess()
+        case .closing where !atOnce && !isAskedAgain: break
+        case .checking: break
+        // Before it says that the way is open, it is not waiting for Return either.
+        case .opening, .open, .closing: hangUp()
+        }
+        return true
+    }
+
+    /// The command has been told to close the way, and what is left is to see that it is.
+    var isClosingAccess: Bool { access?.phase == .closing || access?.phase == .checking }
+
+    /// Ends the ssh of a command that does not end, and goes on as if it had.
+    private func hangUp() {
+        endProcess()
+        processEnded(exitCode: nil, isHungUp: true)
+    }
+
+    /// A line of the app's own among the server's.
+    private func say(_ line: String, apart: Bool = false) {
+        terminalView.feed(text: (apart ? "\r\n" : "") + "\u{1b}[2m\(Self.harmless(line))\u{1b}[0m\r\n")
+    }
+
+    /// Names, commands and a server's reasons come from elsewhere: nothing in
+    /// them may work on the terminal, or it would not show what is there.
+    private static func harmless(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
     }
 
     /// The tunnel is logged in: `termstead-telnet` is waiting for this socket.
@@ -300,6 +443,13 @@ final class Connection: Identifiable {
     private func desktopEnded(_ reason: String) {
         guard state.isRunning else { return }
         if kind == .vnc { stopFileAccess() }
+        if access != nil {
+            // Nothing to hold the way open for any more; the rest follows the
+            // command's end, with this as its reason.
+            desktopEndReason = reason
+            closeAccess()
+            return
+        }
         if desktopTunnel != nil, terminalView.process.running {
             // The tunnel's exit finishes the job, with this as its reason.
             desktopEndReason = reason
@@ -349,10 +499,14 @@ final class Connection: Identifiable {
             }
 
             state = .running
-            let arguments = plan.arguments(configPath: configURL.path,
-                                           controlPath: Self.controlPath(in: directory), tunnelOnly: !hasShell)
+            let arguments = if let access {
+                plan.arguments(configPath: configURL.path, running: access.opening.command)
+            } else {
+                plan.arguments(configPath: configURL.path,
+                               controlPath: Self.controlPath(in: directory), tunnelOnly: !hasShell)
+            }
             let environment = Self.environment(extra: extra)
-            if hasShell {
+            if hasSession {
                 run(arguments, environment: environment, in: directory)
                 return
             }
@@ -375,6 +529,9 @@ final class Connection: Identifiable {
     /// Whether ssh opens a shell in the terminal. For everything else it runs
     /// with `-N`, for the sake of what goes over its connection.
     private var hasShell: Bool { kind == .ssh && !isTunnelOnly }
+    /// A shell, or a command that opens a desktop: the terminal is its, and
+    /// shows when it starts.
+    private var hasSession: Bool { hasShell || access != nil }
 
     private func run(_ arguments: [String], environment: [String], in directory: URL) {
         if let telnetTarget {
@@ -672,7 +829,7 @@ final class Connection: Identifiable {
         if let vncLaunch, !state.isRunning {
             if !automatically { reconnectAttempts = 0 }
             terminalView.feed(text: "\r\n")
-            start(vnc?.lastLaunch ?? vncLaunch, tunnel: desktopTunnel)
+            start(vnc?.lastLaunch ?? vncLaunch, tunnel: desktopTunnel, opening: vncOpening)
             return
         }
         if let telnetTarget {
@@ -705,6 +862,7 @@ final class Connection: Identifiable {
         plan?.renameSessionAccount(from: oldID, to: newID)
         s3Tunnel?.renameSessionAccount(from: oldID, to: newID)
         desktopTunnel?.renameSessionAccount(from: oldID, to: newID)
+        vncOpening?.renameSession(from: oldID, to: newID)
         let oldAccount = SSHLaunch.sessionPasswordAccount(oldID)
         let newAccount = SSHLaunch.sessionPasswordAccount(newID)
         if vncLaunch?.passwordAccount == oldAccount { vncLaunch?.passwordAccount = newAccount }
@@ -721,6 +879,9 @@ final class Connection: Identifiable {
     /// Ends the process and cleans up; the tab is going away.
     func close() {
         didClose = true
+        access?.cancel()
+        onAccessClosed = nil
+        offer?.cancel()
         s3Login?.cancel()
         reconnect?.cancel()
         stopLog()
@@ -728,20 +889,25 @@ final class Connection: Identifiable {
         stopFileBrowser()
         s3Client = nil
         stopFileAccess()
+        desktop?.stop()
+        vnc?.stop()
+        endProcess()
+        removeWorkDirectory()
+    }
+
+    /// Ends the tab's process without waiting for it, or for word of its end.
+    private func endProcess() {
         // Watched means started and not collected yet, whatever SwiftTerm says:
         // to it a process is over once the terminal has no more to read.
         let process = exitWatch == nil ? 0 : terminalView.process.shellPid
         exitWatch?.cancel()
         exitWatch = nil
-        desktop?.stop()
-        vnc?.stop()
         // Its terminal goes first: ssh does not exit before all it has printed
         // is read, or the terminal closed.
         if process > 0, terminalView.process.running { terminalView.terminate() }
         // Last, since from here on the reaper alone may signal the process:
         // nobody else can tell whether its number is still its own.
         if isLocalShell { ProcessReaper.shared.collect(process) } else { ProcessReaper.shared.end(process) }
-        removeWorkDirectory()
     }
 
     func fail(_ message: String) {
@@ -802,7 +968,7 @@ final class Connection: Identifiable {
     /// `IGNPAR` is what tells ssh's raw from others'. A `ProxyCommand` may have a
     /// question of its own and read the answer raw, before there is any login.
     private func lookForSession() {
-        guard loginWatch != nil, hasShell, let mode = terminalMode,
+        guard loginWatch != nil, hasSession, let mode = terminalMode,
               mode.c_lflag & tcflag_t(ICANON) == 0, mode.c_iflag & tcflag_t(IGNPAR) != 0 else { return }
         loggedIn()
     }
@@ -828,9 +994,9 @@ final class Connection: Identifiable {
         isLoggedIn = true
         didLogIn = true
         if kind != .vnc { reconnectAttempts = 0 }
-        // Remote desktops use ssh only for their tunnel.
+        // Remote desktops use ssh only for their tunnel, or to be opened.
         if kind == .rdp || kind == .vnc {
-            openDesktopThroughTunnel()
+            if access == nil { openDesktopThroughTunnel() }
             return
         }
         // A Telnet tab's too, and it is the server that asks for a login.
@@ -952,10 +1118,22 @@ final class Connection: Identifiable {
         return signal == 0 ? (status >> 8) & 0xff : 128 + signal
     }
 
-    fileprivate func processEnded(exitCode: Int32?) {
-        guard state.isRunning else { return }
+    fileprivate func processEnded(exitCode: Int32?, isHungUp: Bool = false) {
+        guard state.isRunning, access?.phase != .checking else { return }
         exitWatch?.cancel()
         exitWatch = nil
+        guard let access else { return ended(exitCode: exitCode) }
+        // Whatever the command says, it may have opened the way to the desktop.
+        stopFileAccess()
+        vnc?.stop(keepLinuxFilesConfiguration: true)
+        removeWorkDirectory()
+        say("Checking that port \(access.port) on \(access.host) is closed.", apart: true)
+        access.check(after: .init(exitCode: exitCode, didLogIn: didLogIn, isHungUp: isHungUp)) { [weak self] in
+            self?.ended(exitCode: exitCode, access: $0)
+        }
+    }
+
+    private func ended(exitCode: Int32?, access verdict: VNCAccess.Verdict? = nil) {
         state = .exited(code: exitCode)
         if kind == .vnc { stopFileAccess() }
         isLoggedIn = false
@@ -980,6 +1158,7 @@ final class Connection: Identifiable {
         vnc?.stop(keepLinuxFilesConfiguration: true)
         let detail = exitCode.map { " (exit code \($0))" } ?? ""
         log?.note((isLocalShell ? "The shell exited" : "Connection closed") + detail)
+        if let verdict { return accessEnded(verdict, detail: detail) }
         if kind == .vnc, vncLaunch?.options.autoReconnect == true, desktopEndReason == nil,
            didLogIn, reconnectAttempts < Self.reconnectDelays.count, !didClose {
             scheduleReconnect()
@@ -996,6 +1175,31 @@ final class Connection: Identifiable {
         let again = isLocalShell ? "start it again" : "reconnect"
         desktopEndReason = nil
         terminalView.feed(text: "\r\n\u{1b}[2m\(reason) Press Return to \(again).\u{1b}[0m\r\n")
+    }
+
+    /// The command that opened the way to the desktop is over. It never runs
+    /// again by itself: it may be asking for a password, and what it opens is
+    /// to be open only while somebody wants it.
+    private func accessEnded(_ verdict: VNCAccess.Verdict, detail: String) {
+        access = nil
+        let reason = desktopEndReason ?? "Connection closed\(detail)."
+        desktopEndReason = nil
+        let done = onAccessClosed
+        onAccessClosed = nil
+        switch verdict {
+        case .closed(let proof):
+            say("\(reason) \(proof)", apart: true)
+            offerCommand()
+            done?(true)
+        case .doubtful(let problem):
+            let problem = Self.harmless(problem)
+            isLeftOpen = true
+            say(reason, apart: true)
+            fail(problem)
+            say("To run the command again, choose Reconnect in the tab’s menu.")
+            onLeftOpen?(problem)
+            done?(false)
+        }
     }
 
     /// Starts writing the output to a new file in `folder`. A failure is

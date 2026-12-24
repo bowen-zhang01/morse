@@ -6,6 +6,7 @@ struct VNCPane: NSViewRepresentable {
     @Bindable var desktop: VNCDesktop
     var theme: Theme
     var font: NSFont
+    var optionAsMeta: Bool
     var takesFocus: Bool
     var onFocus: () -> Void
     func makeNSView(context: Context) -> TerminalPane.Container { TerminalPane.Container() }
@@ -30,6 +31,8 @@ struct VNCPane: NSViewRepresentable {
             container.mount(desktop.viewport)
         } else {
             TerminalStyle.apply(theme: theme, font: font, to: connection.terminalView)
+            // The password that a command asks for may have ⌥'s characters in it.
+            connection.terminalView.optionAsMetaKey = optionAsMeta
             container.inset = NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 4)
             container.mount(connection.terminalView)
         }
@@ -44,7 +47,8 @@ struct VNCQuestionView: View {
     var desktop: VNCDesktop
     @State private var user = ""
     @State private var password = ""
-    @State private var save = true
+    /// `nil` until somebody chooses.
+    @State private var save: Bool?
     @State private var scale = "100"
 
     var body: some View {
@@ -109,13 +113,14 @@ struct VNCQuestionView: View {
         FormField(label: "Password") {
             SBTextField(text: $password, placeholder: "", isSecure: true, focusOnAppear: true)
         }
+        let saves = save ?? question.savesByDefault
         HStack {
-            if question.canSave { Toggle("Save to Keychain", isOn: $save) }
+            if question.canSave { Toggle("Save to Keychain", isOn: Binding { saves } set: { save = $0 }) }
             Spacer(minLength: 0)
             Button("Cancel") { desktop.cancelLogin() }.keyboardShortcut(.cancelAction)
             Button("Log In") {
                 desktop.answerLogin(user: user.trimmingCharacters(in: .whitespaces), password: password,
-                                    save: question.canSave && save)
+                                    save: question.canSave && saves)
             }
             .keyboardShortcut(.defaultAction)
             .disabled(password.isEmpty)
