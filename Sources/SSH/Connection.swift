@@ -110,6 +110,8 @@ final class Connection: Identifiable {
     /// has one, and what it holds open for as long as it runs.
     @ObservationIgnored private var vncOpening: VNCOpeningLaunch?
     private(set) var access: VNCAccess?
+    /// For tests: a Mac that is on another network from one moment to the next.
+    @ObservationIgnored var lookAtRoute: NetworkRoute.Look = NetworkRoute.init(of:)
     /// The command is over, and others may still be able to reach its desktop.
     private(set) var isLeftOpen = false
     /// Told of that, wherever the tab is, with the reason.
@@ -331,7 +333,7 @@ final class Connection: Identifiable {
     /// Runs the command in the tab's terminal, where it can ask for what it
     /// needs and shows what it does.
     private func openAccess(_ opening: VNCOpeningLaunch, to launch: VNCLaunch) {
-        access = VNCAccess(opening, host: launch.host, port: launch.port)
+        access = VNCAccess(opening, host: launch.host, port: launch.port, look: lookAtRoute)
         protectTyping()
         say("Running on “\(opening.sessionName)”: \(opening.command)")
         say("The desktop is connected once that prints “\(opening.readyText)”.")
@@ -350,9 +352,7 @@ final class Connection: Identifiable {
         Task { [weak self] in
             await access.untilNobodyTypes()
             guard let self, self.access === access, access.phase == .open, let vnc, let launch = vncLaunch else { return }
-            vnc.start(launch, patience: access.opening.reachingTime) {
-                try await VNCAccess.connect(host: launch.host, port: launch.port)
-            }
+            vnc.start(launch, patience: access.opening.reachingTime) { try await access.connect() }
         }
     }
 

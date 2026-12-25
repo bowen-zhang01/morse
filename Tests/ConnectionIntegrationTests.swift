@@ -1706,7 +1706,7 @@ final class ConnectionIntegrationTests {
     /// server, unless told of another. The user's config does what it can to have
     /// the connection shared and other things run on it.
     private func openDesktop(_ computer: GuardedDesktop, _ command: GuardedDesktop.Command, on server: Session? = nil,
-                             asksForLogin: Bool = false,
+                             from mac: TravellingMac? = nil, asksForLogin: Bool = false,
                              closingTime: Duration = .seconds(10), checkingTime: Duration = .seconds(3)) throws
         -> (Connection, ConnectionStore) {
         var session = Session(id: "guarded", user: "", host: "127.0.0.1", port: computer.port, icon: .monitor, auth: .password)
@@ -1722,6 +1722,7 @@ final class ConnectionIntegrationTests {
             """)
         let tab = Connection(sessionID: session.id, title: session.id, address: "", keyDescription: "",
                              keychain: keychain, kind: .vnc)
+        if let mac { tab.lookAtRoute = mac.look }
         let store = ConnectionStore()
         store.add(tab)
         tab.start(VNCLaunch(session: session, password: ""),
@@ -1833,6 +1834,45 @@ final class ConnectionIntegrationTests {
         computer.speak()
         try await awaitCondition(timeout: 10) { tab.vnc?.phase == .showing }
         #expect(logins == 1 && computer.desktops == 1)
+    }
+
+    /// With Tailscale off, its addresses are anybody's who is on the same network, and
+    /// whoever answers gets the password. It may be back in a moment.
+    @Test func aDesktopIsNotLookedForOnAnotherNetwork() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let mac = TravellingMac([.tailscale])
+        let (tab, store) = try openDesktop(computer, .password, from: mac)
+        defer { store.closeAll() }
+        guard await expectScreen(tab, contains: "Password:") else { return }
+        mac.move(to: .astray)
+        let looks = mac.looks
+        tab.terminalView.send(txt: "swordfish\r")
+        guard await expectScreen(tab, contains: "is a Tailscale address") else { return }
+        try await awaitCondition(timeout: 10) { mac.looks >= looks + 2 }
+        #expect(tab.access?.phase == .open && computer.isOpen && computer.callers == 0)
+        mac.move(to: .tailscale)
+        try await awaitCondition(timeout: 10) { tab.vnc?.phase == .showing }
+        #expect(logins == 1 && computer.callers == 1 && computer.desktops == 1)
+    }
+
+    /// Its password is still known then, and is sent with nobody asked.
+    @Test func aLostDesktopIsNotLookedForOnAnotherNetwork() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let mac = TravellingMac([.home])
+        let (tab, store) = try openDesktop(computer, .plain, from: mac)
+        defer { store.closeAll() }
+        tab.vnc?.reconnectDelays = [1, 1, 1, 1, 1, 1, 1, 1]
+        try await awaitCondition(timeout: 20) { tab.vnc?.phase == .showing }
+        mac.move(to: .elsewhere)
+        let looks = mac.looks
+        computer.hangUp()
+        try await awaitCondition(timeout: 10) { mac.looks >= looks + 2 }
+        #expect(tab.vnc?.phase == .connecting && computer.isOpen && computer.callers == 1)
+        mac.move(to: .home)
+        try await awaitCondition(timeout: 10) { tab.vnc?.phase == .showing }
+        #expect(logins == 1 && computer.callers == 2 && computer.desktops == 2)
     }
 
     /// Return is a request. Hanging up is what no command can overlook.

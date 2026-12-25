@@ -29,6 +29,8 @@ final class VNCFakeServer: @unchecked Sendable {
     var isClosed: Bool { lock.withLock { closed } }
     var updateRequests: Int { lock.withLock { updates } }
     let socket: FileHandle
+    private let end: Int32
+    func hangUp() { lock.withLock { if !closed { shutdown(end, SHUT_RDWR) } } }
 
     /// The client's end is `socket`, unless a client has connected already:
     /// then `descriptor` is this server's end.
@@ -42,12 +44,13 @@ final class VNCFakeServer: @unchecked Sendable {
             socket = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
         }
         let fd = descriptors[1]
+        end = fd
         var timeout = timeval(tv_sec: patience, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         DispatchQueue.global().async { [self] in
-            defer { close(fd); lock.withLock { closed = true } }
+            defer { lock.withLock { closed = true; close(fd) } }
             func read(_ count: Int) throws -> [UInt8] {
                 var result = [UInt8](repeating: 0, count: count)
                 var offset = 0

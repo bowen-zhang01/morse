@@ -454,6 +454,18 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
     desktop's own password has left (6 from `tsv_error_code`; 5 is before that):
     it may have been the wrong one, and too many of those can lock an account, so
     the login comes up again.
+  - VNC does not prove whose desktop it is, and whoever answers can read the
+    password. A lost desktop is even sent it again with nobody asked. So nothing goes
+    to the port but on a way that leads to the same computer as when the command was
+    run (`VNCAccess.connect`, `NetworkRoute`). A way is known by this Mac's own
+    address on it, and by whether that is a tunnel's. It is looked up before anything
+    is sent, the connection is tied to its interface, and once it stands it is looked
+    at itself. Any other way counts as no answer, and is waited out like one.
+  - Tailscale's addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) need a tunnel with such
+    an address at this end too, even if there was none when the command was run. With
+    Tailscale off the system sends them into whatever network this Mac is in, and
+    anybody there can answer. A proxy that takes in every connection (a "TUN mode")
+    hides the network: from behind it they all look the same.
   - The command gets only what it has asked for (`VNCAccess.accepts`): nothing
     between Return and its next visible word, and nothing but ⌃C while the way is
     open. On a slow line people type their password again. By then the command
@@ -468,7 +480,7 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
     how the command ended (`Ending`). Silence is a closed port behind a firewall,
     but after a lost connection it may be a computer out of reach, or a network that
     is back within the minute (`silenceTime`). "Refused" proves nothing on another
-    network, where the address may be another computer's (`findOrigins`). And a
+    network, where the address may be another computer's (`NetworkRoute`). And a
     command cut off before it was ready may get there after all, so the port is
     looked at two seconds later.
   - While there is doubt the tab stays, in red, and Return does nothing in it. It
@@ -491,9 +503,11 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
   - No jump hosts: the tab has one ssh, and it is the command's.
   - Two tabs on one such computer know nothing of each other. The port that one
     finds open may be held by the other.
-  `VNCAccessTests` covers it without a server. The tests under "A desktop that a
-  command opens" in `ConnectionIntegrationTests` run a command on their own sshd;
-  it opens and closes a real port (`GuardedDesktop`), and misbehaves on request.
+  `VNCAccessTests` covers it without a server, and `VNCAccessWindowTests` what of it
+  is to be seen. The tests under "A desktop that a command opens" in
+  `ConnectionIntegrationTests` run a command on their own sshd; it opens and closes a
+  real port (`GuardedDesktop`), and misbehaves on request. `TravellingMac` has their
+  connections look as if this Mac were on another network.
 - `VNCSessionTests`, `VNCProtocolTests` and `VNCLabTests` cover persistence,
   encrypted transfer, legacy authentication policy, malformed dimensions,
   pixels, real connections and reconnects, jump hosts, keyboard and clipboard.

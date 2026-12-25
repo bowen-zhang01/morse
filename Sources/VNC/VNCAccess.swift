@@ -121,22 +121,21 @@ final class VNCAccess {
     /// When something typed was last kept from the command.
     @ObservationIgnored private var lastRefusal: ContinuousClock.Instant?
     /// Where this Mac was when the command was run.
-    @ObservationIgnored private let origins: Task<Set<[UInt8]>, Never>
+    @ObservationIgnored private let origins: Task<Set<NetworkRoute.Origin>, Never>
     @ObservationIgnored private let knock: Knock
-    @ObservationIgnored private let findOrigins: FindOrigins
+    @ObservationIgnored private let look: NetworkRoute.Look
 
     typealias Knock = @Sendable (_ host: String, _ port: Int) async -> Answer
-    typealias FindOrigins = @Sendable (_ host: String, _ port: Int) async -> Set<[UInt8]>
 
     /// The last two are for tests: a port that says nothing, a Mac on the move.
     init(_ opening: VNCOpeningLaunch, host: String, port: Int,
-         knock: @escaping Knock = VNCAccess.knock, findOrigins: @escaping FindOrigins = VNCAccess.findOrigins) {
+         knock: @escaping Knock = VNCAccess.knock, look: @escaping NetworkRoute.Look = NetworkRoute.init(of:)) {
         self.opening = opening
         self.host = host
         self.port = port
         self.knock = knock
-        self.findOrigins = findOrigins
-        origins = Task { await findOrigins(host, port) }
+        self.look = look
+        origins = Task { Set(await Self.routes(to: host, port: port, by: look).compactMap(\.origin)) }
         search = OutputSearch(opening.readyText)
     }
 
@@ -213,7 +212,7 @@ final class VNCAccess {
         let silenceWillDo = !wasCut || (ending == .hungUp && wasOpening)
         phase = .checking
         task?.cancel()
-        task = Task { [weak self, host, port, opening, knock, findOrigins, origins] in
+        task = Task { [weak self, host, port, opening, knock, look, origins] in
             // A port that is not open yet looks closed too.
             if wasOpening, ending != .finished { try? await Task.sleep(for: opening.settlingTime) }
             // Stands still while this Mac sleeps, when no port has an answer.
@@ -231,8 +230,9 @@ final class VNCAccess {
             // nothing of the desktop and says so.
             var hasMoved = false
             if wasCut {
-                let now = await findOrigins(host, port)
-                hasMoved = await origins.value.isDisjoint(with: now)
+                let origins = await origins.value
+                hasMoved = await !Self.routes(to: host, port: port, by: look)
+                    .contains { $0.leadsWhereItDid(from: origins) }
             }
             guard !Task.isCancelled, self != nil else { return }
             let place = "Port \(port) on \(host)"
@@ -266,52 +266,52 @@ final class VNCAccess {
         }
     }
 
-    /// This Mac's own addresses on the ways to `host`, which tell one network from
-    /// another. No packet is sent to find out: connecting a datagram socket only
-    /// looks up the way.
-    nonisolated static func findOrigins(host: String, port: Int) async -> Set<[UInt8]> {
+    /// The ways to `host`, one for each of its addresses that there is one to.
+    private nonisolated static func routes(to host: String, port: Int, by look: @escaping NetworkRoute.Look) async -> [NetworkRoute] {
         await BlockingWork.wait {
             var hints = addrinfo()
             hints.ai_socktype = SOCK_DGRAM
             var found: UnsafeMutablePointer<addrinfo>?
             guard getaddrinfo(host, String(port), &hints, &found) == 0, let found else { return [] }
             defer { freeaddrinfo(found) }
-            var origins: Set<[UInt8]> = []
-            for candidate in sequence(first: found, next: { $0.pointee.ai_next }) {
-                let info = candidate.pointee
-                let descriptor = socket(info.ai_family, SOCK_DGRAM, 0)
-                guard descriptor >= 0 else { continue }
-                defer { close(descriptor) }
-                var own = sockaddr_storage()
-                var size = socklen_t(MemoryLayout<sockaddr_storage>.size)
-                let isKnown = withUnsafeMutablePointer(to: &own) {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        Darwin.connect(descriptor, info.ai_addr, info.ai_addrlen) == 0
-                            && getsockname(descriptor, $0, &size) == 0
-                    }
-                }
-                guard isKnown else { continue }
-                // Of an IPv6 address the first half is the network's. The second
-                // changes by itself from time to time.
-                let origin = withUnsafeBytes(of: own) { Array(info.ai_family == AF_INET6 ? $0[8..<16] : $0[4..<8]) }
-                // fe80:: and 169.254.0.0 are the same everywhere.
-                if ![[0xfe, 0x80], [0xa9, 0xfe]].contains(origin.prefix(2)) { origins.insert(origin) }
+            return sequence(first: found, next: { $0.pointee.ai_next }).compactMap {
+                try? NetworkRoute.find(to: $0.pointee.ai_addr, length: $0.pointee.ai_addrlen, by: look)
             }
-            return origins
         }
     }
 
-    /// Connects to a port that was opened a moment ago: the command may have said
-    /// so just before it was.
-    nonisolated static func connect(host: String, port: Int) async throws -> FileHandle {
+    /// Connects to the desktop, the first time and whenever it was lost. The command
+    /// may say that the port is open just before it is.
+    func connect() async throws -> FileHandle {
         for pause in [0.3, 0.5, 1, 2] {
             do {
-                return try await RDPSocket.connect(host: host, port: port, responsiveKeepalive: true)
+                return try await connectToSameComputer()
             } catch let failure as RDPSocket.Failure where failure == .refused {
                 try await Task.sleep(for: .seconds(pause))
             }
         }
-        return try await RDPSocket.connect(host: host, port: port, responsiveKeepalive: true)
+        return try await connectToSameComputer()
+    }
+
+    /// VNC does not prove whose desktop it is, and whoever answers gets the password.
+    /// So nothing is sent but on a way to the computer that was there when the command
+    /// was run.
+    private func connectToSameComputer() async throws -> FileHandle {
+        let origins = await origins.value
+        let check: @Sendable (NetworkRoute) throws -> Void = { [host] route in
+            guard !route.leadsWhereItDid(from: origins) else { return }
+            throw RDPSocket.Failure.connect(route.origin == nil && NetworkRoute.isTailscale(route.target)
+                ? "\(host) is a Tailscale address, and Tailscale does not lead there now"
+                : "this may not be the network that the command was run on")
+        }
+        let socket = try await RDPSocket.connect(host: host, port: port, responsiveKeepalive: true) { [look] in
+            let route = try NetworkRoute.find(to: $0, length: $1, by: look)
+            try check(route)
+            return route.interface
+        }
+        // The network may have changed just now. The way of a connection does not.
+        try check(look(socket.fileDescriptor))
+        return socket
     }
 }
 

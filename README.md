@@ -123,13 +123,14 @@
   command such as `sudo /usr/local/bin/open-screen`, and the text it prints once
   the desktop can be reached. Connecting then runs it in the tab, where it can ask
   for a password, and goes on to the desktop, directly and not over SSH. If that
-  does not answer, Morse keeps trying for two minutes. The command stays running
-  meanwhile, and gets what you type only when it has asked for something; ⌃C
-  always reaches it. When you close the tab Morse presses Return in it, waits for
-  it to end, and checks that the port is closed; if there is any doubt, the tab
-  stays and a warning comes up. Quitting ends the command as well, but checks
-  nothing. Turning screen sharing off again is up to the command, both when it
-  ends and when it loses its terminal.
+  does not answer, Morse keeps trying for two minutes, but not from another
+  network than the command was run on. The command stays running meanwhile, and
+  gets what you type only when it has asked for something; ⌃C always reaches it.
+  When you close the tab Morse presses Return in it, waits for it to end, and
+  checks that the port is closed; if there is any doubt, the tab stays and a
+  warning comes up. Quitting ends the command as well, but checks nothing.
+  Turning screen sharing off again is up to the command, both when it ends and
+  when it loses its terminal.
 - **Port forwarding.** Local, remote and SOCKS tunnels through every jump
   host on the way, started from a session's context menu on a connection of
   their own, with no terminal. Stop or start each one from the inspector.
@@ -346,6 +347,12 @@ with the original. New versions of that come in by merging its `main`.
   box. The command itself is plain text in `sessions.json`, and the tab shows it
   before it runs; session files leave it out, and one found in a file is not
   imported.
+- VNC does not prove which computer answers, and the one that does gets the
+  desktop's password. So a desktop that a command opens is only connected, and
+  connected again, on the network that the command was run on. Morse knows that
+  by this Mac's own address there. Addresses in Tailscale's range
+  (100.64.0.0/10) are only used through Tailscale: with it off, anybody on the
+  same Wi-Fi could answer in their place. Other VNC desktops have no such check.
 - Terminal session logs are written only when you ask, to a folder you choose
   (`~/Documents/Morse Logs` at first), readable only by you.
 - Sessions and snippets are stored in `~/Library/Application Support/Termstead/`

@@ -92,6 +92,10 @@ final class GuardedDesktop: @unchecked Sendable {
     var isOpen: Bool { queue.sync { listener != nil } }
     /// The desktops shown, not those who only knocked.
     var desktops: Int { queue.sync { servers.count { $0.receivedClientInit } } }
+    /// Everybody who got through to the port.
+    var callers: Int { queue.sync { servers.count } }
+    /// The desktops shown are lost, and the port stays open.
+    func hangUp() { queue.sync { servers.forEach { $0.hangUp() } } }
 
     private func look() {
         for request in ["open", "close"] {

@@ -15,15 +15,23 @@ enum RDPSocket {
             case .timedOut: "Could not connect: no answer."
             }
         }
+
+        /// What the last call into the system came to.
+        static func system() -> Self { .connect(String(cString: strerror(errno))) }
     }
+
+    /// The interface that a connection to an address has to leave by. Throws if there
+    /// is to be none.
+    typealias InterfaceChoice = @Sendable (_ address: UnsafePointer<sockaddr>, _ length: socklen_t) throws -> UInt32
 
     /// TCP to `host:port`, trying each address the name resolves to, each for
     /// up to `timeout`. Off the main thread: resolving and connecting block.
-    static func connect(host: String, port: Int, timeout: TimeInterval = 10,
-                        responsiveKeepalive: Bool = false) async throws -> FileHandle {
+    static func connect(host: String, port: Int, timeout: TimeInterval = 10, responsiveKeepalive: Bool = false,
+                        interface: InterfaceChoice? = nil) async throws -> FileHandle {
         // Up to `timeout` per address, blocked; see `BlockingWork`.
         try await BlockingWork.run {
-            try openTCP(host: host, port: port, timeout: timeout, responsiveKeepalive: responsiveKeepalive)
+            try openTCP(host: host, port: port, timeout: timeout, responsiveKeepalive: responsiveKeepalive,
+                        interface: interface)
         }
     }
 
@@ -54,8 +62,8 @@ enum RDPSocket {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
-    private static func openTCP(host: String, port: Int, timeout: TimeInterval,
-                                responsiveKeepalive: Bool) throws -> FileHandle {
+    private static func openTCP(host: String, port: Int, timeout: TimeInterval, responsiveKeepalive: Bool,
+                                interface: InterfaceChoice?) throws -> FileHandle {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_STREAM
         hints.ai_protocol = IPPROTO_TCP
@@ -66,31 +74,47 @@ enum RDPSocket {
         }
         defer { freeaddrinfo(first) }
 
-        var lastFailure = Failure.timedOut
+        var lastFailure: Failure?
+        // Says less than the answer of an address that was tried.
+        var objection: (any Error)?
         var next: UnsafeMutablePointer<addrinfo>? = first
         while let candidate = next {
             next = candidate.pointee.ai_next
             let info = candidate.pointee
+            let choice: UInt32?
+            do {
+                choice = try interface?(info.ai_addr, info.ai_addrlen)
+            } catch {
+                objection = objection ?? error
+                continue
+            }
             do {
                 let fd = try open(family: info.ai_family, address: info.ai_addr, length: info.ai_addrlen,
-                                  timeout: timeout, responsiveKeepalive: responsiveKeepalive)
+                                  timeout: timeout, responsiveKeepalive: responsiveKeepalive, interface: choice)
                 return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             } catch let failure as Failure {
                 lastFailure = failure
             }
         }
-        throw lastFailure
+        throw lastFailure ?? objection ?? Failure.timedOut
     }
 
     /// A non-blocking connect, waited on with `poll`, so an address that
     /// never answers costs `timeout` rather than the system's minute or so.
     private static func open(family: Int32, address: UnsafeMutablePointer<sockaddr>?, length: socklen_t,
-                             timeout: TimeInterval, responsiveKeepalive: Bool) throws -> Int32 {
+                             timeout: TimeInterval, responsiveKeepalive: Bool, interface: UInt32?) throws -> Int32 {
         let fd = socket(family, SOCK_STREAM, IPPROTO_TCP)
         guard fd >= 0 else { throw Failure.connect(String(cString: strerror(errno))) }
         var keep = false
         defer { if !keep { close(fd) } }
 
+        // From here to its end nothing of it leaves by another one, whatever becomes
+        // of the system's routes.
+        if var interface {
+            let isIPv6 = family == AF_INET6
+            guard setsockopt(fd, isIPv6 ? IPPROTO_IPV6 : IPPROTO_IP, isIPv6 ? IPV6_BOUND_IF : IP_BOUND_IF,
+                             &interface, socklen_t(MemoryLayout<UInt32>.size)) == 0 else { throw Failure.system() }
+        }
         let flags = fcntl(fd, F_GETFL)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         if Darwin.connect(fd, address, length) != 0 {

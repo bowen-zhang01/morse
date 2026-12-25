@@ -34,9 +34,11 @@ changed.
   there for a password if it needs one; the desktop follows once it prints the
   text you chose, and is tried for two minutes if the network is gone just then.
   The command gets only what it has asked for, so a password typed ahead neither
-  shows nor closes the way again. Closing the tab ends the command, and the tab
-  goes once the port is seen to be closed. If there is any doubt, the tab stays
-  and a warning comes up.
+  shows nor closes the way again. The desktop is only connected on the network
+  that the command was run on, and at a Tailscale address only through Tailscale,
+  since whoever answers there gets its password. Closing the tab ends the
+  command, and the tab goes once the port is seen to be closed. If there is any
+  doubt, the tab stays and a warning comes up.
 - `scripts/build-local.sh` builds the app and its remote desktop engines with
   the Command Line Tools alone, without Xcode, and `scripts/test-local.sh` runs
   the tests the same way.

@@ -1,16 +1,16 @@
 import AppKit
-import SwiftUI
 import Testing
 @testable import Termstead
 
 /// A command that opens the way to a VNC desktop, short of running it: that is in
-/// `ConnectionIntegrationTests`, with a server to run it on.
+/// `ConnectionIntegrationTests`, with a server to run it on. What needs a window is
+/// in `VNCAccessWindowTests`.
 @MainActor @Suite(.serialized)
 struct VNCAccessTests {
-    private let opening = VNCOpening(sshSessionID: UUID(), command: "sudo /usr/local/bin/open-screen", readyText: "Ready")
+    let opening = VNCOpening(sshSessionID: UUID(), command: "sudo /usr/local/bin/open-screen", readyText: "Ready")
 
     /// The sample sessions, `lab-vnc` opened by a command on `nas`.
-    private func guardedStore(_ edit: (inout Session) -> Void = { _ in }) throws -> SessionStore {
+    func guardedStore(_ edit: (inout Session) -> Void = { _ in }) throws -> SessionStore {
         // Loaded, as from a file: that is when sessions get their identities.
         let store = SessionStore(snapshot: SessionStore.sample().snapshot)
         var session = try #require(store.session("lab-vnc"))
@@ -41,7 +41,7 @@ struct VNCAccessTests {
         String(decoding: tab.terminalView.getTerminal().getBufferAsData(), as: UTF8.self)
     }
 
-    private func wait(_ condition: () -> Bool) async throws {
+    func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
         try #require(condition())
     }
@@ -328,25 +328,6 @@ struct VNCAccessTests {
         access.cancel()
     }
 
-    /// The terminal has it until then, since the command asks there.
-    @Test func theLoginTakesTheKeyboard() async throws {
-        let store = ConnectionStore()
-        let tab = Connection(sessionID: "desk", title: "desk", address: "", keyDescription: "", kind: .vnc)
-        store.add(tab)
-        defer { store.closeAll() }
-        let themes = ThemeStore()
-        let pane = try await WindowReader.open(
-            PaneLayoutView().environment(store).environment(themes).environment(SessionStore.sample())
-                .environment(AppState()).environment(\.theme, themes.current),
-            width: 800, height: 480)
-        defer { pane.window.close() }
-        #expect(pane.window.firstResponder === tab.terminalView)
-        var session = Session(id: "desk", user: "me", host: "192.0.2.7", port: 5900, icon: .monitor, auth: .password)
-        session.kind = .vnc
-        tab.vnc?.start(VNCLaunch(session: session, password: "")) { throw CancellationError() }
-        try await wait { (pane.window.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
-    }
-
     // MARK: - Whether the way is open
 
     @Test func theTextIsFoundWhereverTheOutputBreaks() {
@@ -367,28 +348,18 @@ struct VNCAccessTests {
         }
     }
 
-    private static let here: Set<[UInt8]> = [[192, 168, 1, 2], [10, 0, 0, 2]]
-
-    /// - Parameter places: where this Mac is when the command is run, and after it.
-    private func access(places: [Set<[UInt8]>] = [here], silenceTime: Duration = .milliseconds(900),
+    private func access(from mac: TravellingMac = TravellingMac([.home]), port: Int = 5900,
+                        silenceTime: Duration = .milliseconds(900),
                         knock: @escaping @Sendable () -> VNCAccess.Answer) throws -> VNCAccess {
         var launch = try launch(in: guardedStore())
         launch.checkingTime = .milliseconds(900)
         launch.silenceTime = silenceTime
         launch.settlingTime = .milliseconds(300)
-        let places = Row(places)
-        return VNCAccess(launch, host: "192.0.2.7", port: 5900, knock: { host, port in
-            #expect(host == "192.0.2.7" && port == 5900)
+        // An address that there is a way to without any network.
+        return VNCAccess(launch, host: "127.0.0.1", port: port, knock: { host, asked in
+            #expect(host == "127.0.0.1" && asked == port)
             return knock()
-        }, findOrigins: { _, _ in places.next() })
-    }
-
-    /// The last one is given for ever.
-    private final class Row<Element: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var left: [Element]
-        init(_ elements: [Element]) { left = elements }
-        func next() -> Element { lock.withLock { left.count > 1 ? left.removeFirst() : left[0] } }
+        }, look: mac.look)
     }
 
     private func verdict(of access: VNCAccess, after ending: VNCAccess.Ending, wasOpen: Bool) async throws -> VNCAccess.Verdict {
@@ -447,9 +418,9 @@ struct VNCAccessTests {
             let name = "\(cases.count) cases: \(ending), open \(wasOpen)"
             switch verdict {
             case .closed(let proof):
-                #expect(isClosed && proof.contains("ort 5900 on 192.0.2.7"), "\(name): \(proof)")
+                #expect(isClosed && proof.contains("ort 5900 on 127.0.0.1"), "\(name): \(proof)")
             case .doubtful(let problem):
-                #expect(!isClosed && problem.contains("Port 5900 on 192.0.2.7"), "\(name): \(problem)")
+                #expect(!isClosed && problem.contains("Port 5900 on 127.0.0.1"), "\(name): \(problem)")
             }
         }
     }
@@ -459,39 +430,39 @@ struct VNCAccessTests {
     @Test func silenceIsWaitedOutAndAnOpenPortIsNot() async throws {
         let answers = Row<VNCAccess.Answer>([.silent("Timed out."), .silent("Timed out."), .silent("Timed out."), .refused])
         let closed = try await verdict(of: access(silenceTime: .seconds(4)) { answers.next() }, after: .lost, wasOpen: true)
-        #expect(closed == .closed("Port 5900 on 192.0.2.7 is closed."))
+        #expect(closed == .closed("Port 5900 on 127.0.0.1 is closed."))
 
         let start = ContinuousClock.now
         let open = try await verdict(of: access(silenceTime: .seconds(4)) { .accepted }, after: .lost, wasOpen: true)
-        #expect(open == .doubtful("Port 5900 on 192.0.2.7 is still open. Turn screen sharing off there."))
+        #expect(open == .doubtful("Port 5900 on 127.0.0.1 is still open. Turn screen sharing off there."))
         #expect(ContinuousClock.now - start < .seconds(2))
     }
 
     /// Elsewhere the address can be another computer's, which has nothing to close.
     @Test func whatIsClosedOnAnotherNetworkProvesNothing() async throws {
-        let elsewhere: Set<[UInt8]> = [[192, 168, 1, 3]]
-        let cases: [(now: Set<[UInt8]>, ending: VNCAccess.Ending, isClosed: Bool)] = [
-            // One of two ways is enough to be in the same place.
-            ([[10, 0, 0, 2]], .lost, true),
-            (elsewhere, .lost, false),
-            (elsewhere, .hungUp, false),
-            ([], .lost, false),
+        let cases: [(then: NetworkRoute?, now: NetworkRoute?, ending: VNCAccess.Ending, isClosed: Bool)] = [
+            (.home, .home, .lost, true),
+            (.home, .elsewhere, .lost, false),
+            (.home, .elsewhere, .hungUp, false),
+            (.home, nil, .lost, false),
+            // Not known where it was, it cannot be known to be there still.
+            (nil, .home, .lost, false),
             // The connection held to the end, and so did the network.
-            (elsewhere, .finished, true),
-            (elsewhere, .beforeLogin, true)
+            (.home, .elsewhere, .finished, true),
+            (.home, .elsewhere, .beforeLogin, true),
+            (.tailscale, .tailscale, .lost, true),
+            (.tailscale, .astray, .lost, false),
+            (.astray, .astray, .lost, false)
         ]
-        for (now, ending, isClosed) in cases {
-            let verdict = try await verdict(of: access(places: [Self.here, now]) { .refused }, after: ending,
+        for (then, now, ending, isClosed) in cases {
+            let verdict = try await verdict(of: access(from: TravellingMac([then, now])) { .refused }, after: ending,
                                             wasOpen: ending != .beforeLogin)
             if case .doubtful(let problem) = verdict {
                 #expect(!isClosed && problem.contains("network has changed"), "\(ending): \(problem)")
             } else {
-                #expect(isClosed, "\(ending), \(now)")
+                #expect(isClosed, "\(ending), \(String(describing: now))")
             }
         }
-        // Not known where it was, it cannot be known to be there still.
-        let lost = try await verdict(of: access(places: [[]]) { .refused }, after: .lost, wasOpen: true)
-        guard case .doubtful = lost else { Issue.record("\(lost)"); return }
     }
 
     /// Cut off as it is opening the way, the command may get there after all.
@@ -504,11 +475,62 @@ struct VNCAccessTests {
         }
     }
 
-    @Test func thisMacsPlaceIsItsOwnAddress() async {
-        #expect(await VNCAccess.findOrigins(host: "127.0.0.1", port: 5900) == [[127, 0, 0, 1]])
-        // The same on every network, so it does not tell one from another.
-        #expect(await VNCAccess.findOrigins(host: "fe80::1%lo0", port: 5900).isEmpty)
-        #expect(await VNCAccess.findOrigins(host: "nowhere.invalid", port: 5900).isEmpty)
+    // MARK: - The way to the desktop
+
+    /// Whoever answers at its address gets the password, and on another network that
+    /// can be anybody.
+    @Test func theDesktopIsOnlyConnectedWhereItWas() async throws {
+        let (listener, port) = try GuardedDesktop.listen(on: 0)
+        defer { close(listener) }
+        let elsewhere = "Could not connect: this may not be the network that the command was run on."
+        let astray = "Could not connect: 127.0.0.1 is a Tailscale address, and Tailscale does not lead there now."
+        // As the command is run, as the way is looked up, and then for the connection
+        // itself.
+        let cases: [(ways: [NetworkRoute?], problem: String?, isMade: Bool)] = [
+            ([.home, .home, .home], nil, true),
+            ([.home, .elsewhere], elsewhere, false),
+            ([.home, .home, .elsewhere], elsewhere, true),
+            ([.home, nil], "Could not connect: Network is unreachable.", false),
+            ([nil, .home], elsewhere, false),
+            ([.tailscale, .tailscale, .tailscale], nil, true),
+            ([.tailscale, .astray], astray, false),
+            ([.tailscale, .tailscale, .astray], astray, true),
+            // Off from the start, it proves nothing that the way is still the same.
+            ([.astray, .astray], astray, false),
+            ([.astray, .tailscale], nil, true)
+        ]
+        for (ways, problem, isMade) in cases {
+            let access = try access(from: TravellingMac(ways), port: port) { .refused }
+            var socket: FileHandle?
+            do {
+                socket = try await access.connect()
+                #expect(problem == nil, "\(ways)")
+            } catch {
+                #expect(String(describing: error) == problem)
+            }
+            var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            #expect((poll(&waiting, 1, isMade ? 2000 : 100) == 1) == isMade, "\(ways)")
+            guard isMade else { continue }
+            let end = accept(listener, nil, nil)
+            defer { close(end) }
+            // Open and silent, or closed with nothing said.
+            var byte: UInt8 = 0
+            waiting = pollfd(fd: end, events: Int16(POLLIN), revents: 0)
+            #expect((poll(&waiting, 1, socket == nil ? 2000 : 100) == 1) == (socket == nil))
+            #expect(recv(end, &byte, 1, MSG_DONTWAIT) == (socket == nil ? 0 : -1))
+        }
+    }
+
+    /// The command may say that the port is open just before it is.
+    @Test func aPortThatOpensAMomentLaterIsWaitedFor() async throws {
+        let (probe, port) = try GuardedDesktop.listen(on: 0)
+        close(probe)
+        let access = try access(port: port) { .refused }
+        async let socket = access.connect()
+        try await Task.sleep(for: .milliseconds(500))
+        let (listener, _) = try GuardedDesktop.listen(on: port)
+        defer { close(listener) }
+        #expect(try await socket.fileDescriptor >= 0)
     }
 
     // MARK: - Secrets
@@ -568,93 +590,5 @@ struct VNCAccessTests {
         // Without being told to look: the main thread has only to come to rest.
         for _ in 0..<40 where desk.typing.isOn { try await Task.sleep(for: .milliseconds(25)) }
         #expect(desk.turns == [true, false])
-    }
-
-    /// The desktop's password can be the one the command asks for.
-    @Test(arguments: [false, true])
-    func aGuardedDesktopsPasswordIsKeptOnlyIfAsked(guarded: Bool) async throws {
-        var session = Session(id: "desk", user: "me", host: "192.0.2.7", port: 5900, icon: .monitor, auth: .password)
-        session.kind = .vnc
-        if guarded { session.vnc.opening = opening }
-        let desktop = VNCDesktop()
-        defer { desktop.stop() }
-        desktop.start(VNCLaunch(session: session, password: "")) { throw CancellationError() }
-        let card = try await WindowReader.open(
-            VNCQuestionView(desktop: desktop).environment(\.theme, .system(dark: false, scheme: .graphite)),
-            width: 560, height: 400)
-        defer { card.window.close() }
-        #expect(try card.control("Save to Keychain").value == (guarded ? "0" : "1"))
-        try card.press("Save to Keychain")
-        try await card.settle()
-        #expect(try card.control("Save to Keychain").value == (guarded ? "1" : "0"))
-    }
-
-    // MARK: - The form
-
-    private func openForm(_ id: String, in store: SessionStore, onClose: @escaping () -> Void = {}) async throws -> WindowReader {
-        try await WindowReader.open(
-            SessionSheet(mode: .edit(sessionID: id))
-                .environment(store).environment(ConnectionStore()).environment(SnippetStore(url: nil))
-                .environment(\.theme, .system(dark: false, scheme: .graphite))
-                .environment(\.closeForm, onClose),
-            width: 600, height: 640)
-    }
-
-    @Test func theFormTakesACommand() async throws {
-        let store = SessionStore.sample()
-        // The same computer's session is offered.
-        var ssh = Session(id: "desk-ssh", user: "me", host: "LOCALHOST", port: 22, icon: .server, auth: .password)
-        ssh.persistentID = UUID()
-        let host = try #require(store.session("lab-vnc")).host
-        ssh.host = host.uppercased()
-        _ = store.createSession(ssh, parentID: store.groupOptions().first?.id)
-        let before = try #require(store.session("lab-vnc"))
-        var didClose = false
-        let form = try await openForm("lab-vnc", in: store) { didClose = true }
-        defer { form.window.close() }
-        #expect(!form.has("Command"))
-
-        try form.press("Run a command over SSH first")
-        try await form.settle()
-        #expect(try form.control("Run on").value == "desk-ssh")
-        #expect(form.elements.contains { $0.value == "The command is missing." || $0.name == "The command is missing." })
-        #expect(try !form.control("Save").isEnabled)
-        try form.type("  sudo open-it  ", into: "Command")
-        try await form.settle()
-        #expect(try !form.control("Save").isEnabled)
-        try form.type("It is open", into: "Ready when it prints")
-        try await form.settle()
-        try form.savePicture(as: "vnc-access-form")
-        try form.press("Save")
-        try await form.settle()
-        #expect(didClose)
-        let saved = try #require(store.session("lab-vnc"))
-        #expect(saved.vnc.opening == VNCOpening(sshSessionID: ssh.persistentID!, command: "sudo open-it", readyText: "It is open"))
-        var rest = saved
-        rest.vnc.opening = nil
-        #expect(rest == before, "nothing else changed")
-    }
-
-    @Test func theFormSaysWhyACommandCannotBeRun() async throws {
-        // Deleted since: another is to be chosen, not taken.
-        let store = try guardedStore { $0.vnc.opening?.sshSessionID = UUID() }
-        let form = try await openForm("lab-vnc", in: store)
-        defer { form.window.close() }
-        #expect(try form.control("Command").value == opening.command)
-        #expect(try form.control("Run on").value == "None")
-        #expect(form.elements.contains { ($0.name + $0.value).contains("Choose the SSH session to run it on.") })
-        #expect(try !form.control("Save").isEnabled)
-        // Switched off it is in nobody's way, and is gone once saved.
-        try form.press("Run a command over SSH first")
-        try await form.settle()
-        try form.press("Save")
-        try await form.settle()
-        #expect(store.session("lab-vnc")?.vnc.opening == nil)
-
-        let routed = try guardedStore { $0.jumps = [JumpHost(host: "admin@192.0.2.1")] }
-        let other = try await openForm("lab-vnc", in: routed)
-        defer { other.window.close() }
-        #expect(other.elements.contains { ($0.name + $0.value).contains("jump hosts below") })
-        #expect(try !other.control("Save").isEnabled)
     }
 }
