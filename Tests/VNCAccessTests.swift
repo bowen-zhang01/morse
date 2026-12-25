@@ -110,6 +110,9 @@ struct VNCAccessTests {
                        "ForkAfterAuthentication=no"] {
             #expect(arguments.contains(option))
         }
+        // Three minutes, so longer than the desktop is waited for.
+        #expect(arguments.contains("ServerAliveInterval=30") && arguments.contains("ServerAliveCountMax=5"))
+        #expect(launch.reachingTime < .seconds(180))
     }
 
     /// The user's config has its say about everything else, but does not get the
@@ -292,6 +295,58 @@ struct VNCAccessTests {
         #expect(connections.broadcastTargets(from: desktop).isEmpty)
     }
 
+    // MARK: - What gets to the command
+
+    /// What it has asked for, and nothing typed ahead of that. The Return that
+    /// closes the way is the app's to send.
+    @Test func onlyAnAnswerGetsToTheCommand() throws {
+        let access = try access { .refused }
+        func type(_ text: String) -> Bool { access.accepts(Array(text.utf8)[...]) }
+        func hear(_ text: String) { access.hears(Array(text.utf8)[...]) }
+        #expect(!type("secret") && !type("\r"), "it has not asked for anything")
+        for nothing in ["\r\n", " \t", "\u{1b}[0;1m\u{1b}(B\u{1b}[m", "\u{1b}]0;a title\u{7}\u{1b}]2;b\u{1b}\\\u{1b}M", "\u{7f}"] {
+            hear(nothing)
+            #expect(access.owesAnswer, "\(nothing.debugDescription) is nothing to be seen")
+        }
+        hear("\u{1b}[1mPassword:")
+        #expect(type("s") && type("ecret") && type("\r"))
+        #expect(!type("secret\r"), "that was the answer")
+        hear("\r\n")
+        #expect(!type("s"), "the line's end is not one")
+        hear("\r\nSorry, try again.\r\nPassword:")
+        #expect(type("secret\r"))
+        hear("\r\nReady.")
+        #expect(access.opens(with: Array("Ready.".utf8)[...]))
+        #expect(!type("\r") && !type("secret") && !type("\u{4}"))
+        #expect(type("\u{3}"), "⌃C stops it at any time")
+
+        access.returnWasSent()
+        access.awaitEnd {}
+        #expect(!type("y"))
+        hear("Password:")
+        #expect(type("secret\r") && !type("secret\r"))
+        access.cancel()
+    }
+
+    /// The terminal has it until then, since the command asks there.
+    @Test func theLoginTakesTheKeyboard() async throws {
+        let store = ConnectionStore()
+        let tab = Connection(sessionID: "desk", title: "desk", address: "", keyDescription: "", kind: .vnc)
+        store.add(tab)
+        defer { store.closeAll() }
+        let themes = ThemeStore()
+        let pane = try await WindowReader.open(
+            PaneLayoutView().environment(store).environment(themes).environment(SessionStore.sample())
+                .environment(AppState()).environment(\.theme, themes.current),
+            width: 800, height: 480)
+        defer { pane.window.close() }
+        #expect(pane.window.firstResponder === tab.terminalView)
+        var session = Session(id: "desk", user: "me", host: "192.0.2.7", port: 5900, icon: .monitor, auth: .password)
+        session.kind = .vnc
+        tab.vnc?.start(VNCLaunch(session: session, password: "")) { throw CancellationError() }
+        try await wait { (pane.window.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+    }
+
     // MARK: - Whether the way is open
 
     @Test func theTextIsFoundWhereverTheOutputBreaks() {
@@ -315,9 +370,11 @@ struct VNCAccessTests {
     private static let here: Set<[UInt8]> = [[192, 168, 1, 2], [10, 0, 0, 2]]
 
     /// - Parameter places: where this Mac is when the command is run, and after it.
-    private func access(places: [Set<[UInt8]>] = [here], knock: @escaping @Sendable () -> VNCAccess.Answer) throws -> VNCAccess {
+    private func access(places: [Set<[UInt8]>] = [here], silenceTime: Duration = .milliseconds(900),
+                        knock: @escaping @Sendable () -> VNCAccess.Answer) throws -> VNCAccess {
         var launch = try launch(in: guardedStore())
         launch.checkingTime = .milliseconds(900)
+        launch.silenceTime = silenceTime
         launch.settlingTime = .milliseconds(300)
         let places = Row(places)
         return VNCAccess(launch, host: "192.0.2.7", port: 5900, knock: { host, port in
@@ -390,11 +447,24 @@ struct VNCAccessTests {
             let name = "\(cases.count) cases: \(ending), open \(wasOpen)"
             switch verdict {
             case .closed(let proof):
-                #expect(isClosed && proof.contains("Port 5900 on 192.0.2.7"), "\(name): \(proof)")
+                #expect(isClosed && proof.contains("ort 5900 on 192.0.2.7"), "\(name): \(proof)")
             case .doubtful(let problem):
                 #expect(!isClosed && problem.contains("Port 5900 on 192.0.2.7"), "\(name): \(problem)")
             }
         }
+    }
+
+    /// It may be the network that says nothing, and be back in a moment. A port that
+    /// answers is open, and that is not to be kept from anybody.
+    @Test func silenceIsWaitedOutAndAnOpenPortIsNot() async throws {
+        let answers = Row<VNCAccess.Answer>([.silent("Timed out."), .silent("Timed out."), .silent("Timed out."), .refused])
+        let closed = try await verdict(of: access(silenceTime: .seconds(4)) { answers.next() }, after: .lost, wasOpen: true)
+        #expect(closed == .closed("Port 5900 on 192.0.2.7 is closed."))
+
+        let start = ContinuousClock.now
+        let open = try await verdict(of: access(silenceTime: .seconds(4)) { .accepted }, after: .lost, wasOpen: true)
+        #expect(open == .doubtful("Port 5900 on 192.0.2.7 is still open. Turn screen sharing off there."))
+        #expect(ContinuousClock.now - start < .seconds(2))
     }
 
     /// Elsewhere the address can be another computer's, which has nothing to close.

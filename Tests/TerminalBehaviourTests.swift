@@ -85,6 +85,31 @@ struct TerminalBehaviourTests {
         #expect(rows() == ["Welcome", String(long.dropLast()), "x"], "output wraps as it did before")
     }
 
+    /// After a prompt it takes the row below, where there may be none yet, and the
+    /// output goes on behind the prompt.
+    @Test(arguments: [false, true]) func aSilenceAfterAPromptIsFilledBelowIt(atTheBottom: Bool) async throws {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let terminal = view.getTerminal()
+        func rows() -> [String] {
+            (0..<terminal.rows).compactMap { terminal.getLine(row: $0)?.translateToString(trimRight: true) }
+                .filter { !$0.isEmpty }
+        }
+        let above = String(repeating: "Welcome\r\n", count: atTheBottom ? terminal.rows : 1)
+        view.dataReceived(slice: Array((above + "Password:").utf8)[...])
+        let place = terminal.getCursorLocation()
+        view.showWhileSilent("waiting", after: .milliseconds(20))
+        for _ in 0..<100 where rows().last != "waiting" { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(rows().suffix(2) == ["Password:", "waiting"])
+        #expect(terminal.getCursorLocation().x == place.x)
+        view.endSilence()
+        #expect(rows().last == "Password:" && terminal.getCursorLocation().x == place.x)
+
+        view.showWhileSilent("waiting", after: .milliseconds(20))
+        for _ in 0..<100 where rows().last != "waiting" { try await Task.sleep(for: .milliseconds(20)) }
+        view.dataReceived(slice: Array("*\r\nDone".utf8)[...])
+        #expect(rows().suffix(2) == ["Password:*", "Done"] && !rows().contains("waiting"))
+    }
+
     @Test func scrollingDownMovesEntireRowsInTheAlternateScreen() {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
         let terminal = view.getTerminal()

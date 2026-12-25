@@ -189,6 +189,7 @@ final class Connection: Identifiable {
                 restart()
             }
         }
+        terminalView.acceptsInput = { [weak self] data in self?.accepts(data) != false }
         terminalView.onReturnWhileRunning = { [weak self] in
             // A `cd` takes effect on Return; the Files tab may want to follow.
             self?.browser?.terminalMayHaveMoved()
@@ -204,6 +205,8 @@ final class Connection: Identifiable {
         terminalView.onOutput = { [weak self] data in
             self?.log?.append(Array(data))
             self?.lookForSession()
+            self?.access?.hears(data)
+            self?.showWaiting()
             self?.lookForAccess(in: data)
         }
         desktop?.log = { [weak self] line in
@@ -343,8 +346,30 @@ final class Connection: Identifiable {
     /// Only once ssh is logged in. Until then the output is ssh's own, or a
     /// greeting of the server's.
     private func lookForAccess(in output: ArraySlice<UInt8>) {
-        guard isLoggedIn, let access, access.opens(with: output), let vnc, let launch = vncLaunch else { return }
-        vnc.start(launch) { try await VNCAccess.connect(host: launch.host, port: launch.port) }
+        guard isLoggedIn, let access, access.opens(with: output) else { return }
+        Task { [weak self] in
+            await access.untilNobodyTypes()
+            guard let self, self.access === access, access.phase == .open, let vnc, let launch = vncLaunch else { return }
+            vnc.start(launch, patience: access.opening.reachingTime) {
+                try await VNCAccess.connect(host: launch.host, port: launch.port)
+            }
+        }
+    }
+
+    /// Everything goes to a program, but to a command that opens a desktop only
+    /// what it has asked for.
+    private func accepts(_ input: ArraySlice<UInt8>) -> Bool {
+        guard let access else { return true }
+        guard access.accepts(input) else { return false }
+        showWaiting()
+        return true
+    }
+
+    /// Says so if the command does not answer to Return at once. A password does
+    /// not show as it is typed, and on a slow line nothing else does either.
+    private func showWaiting() {
+        guard let access, access.owesAnswer, access.phase == .opening || access.phase == .closing else { return }
+        terminalView.showWhileSilent("Waiting for “\(Self.harmless(access.opening.sessionName))”…", after: .seconds(1))
     }
 
     /// From when the command is run until the way is known to be closed again.
@@ -365,7 +390,9 @@ final class Connection: Identifiable {
         vnc?.stop(keepLinuxFilesConfiguration: true)
         say("Closing access: Return sent to the command.", apart: true)
         terminalView.process.send(data: [13])
+        access.returnWasSent()
         awaitAccessEnd()
+        showWaiting()
         protectTyping()
     }
 
@@ -405,6 +432,7 @@ final class Connection: Identifiable {
 
     /// A line of the app's own among the server's.
     private func say(_ line: String, apart: Bool = false) {
+        terminalView.endSilence()
         terminalView.feed(text: (apart ? "\r\n" : "") + "\u{1b}[2m\(Self.harmless(line))\u{1b}[0m\r\n")
     }
 
@@ -1410,7 +1438,8 @@ final class SSHTerminalView: LocalProcessTerminalView {
     }
 
     private var silence: Task<Void, Never>?
-    private var isFillingSilence = false
+    /// The column the cursor was in when the silence was filled, while it is.
+    private var filledFrom: Int?
 
     /// Shows `line` if there is no output for a while, and until there is. ssh prints
     /// nothing before it has reached the server, and an empty tab looks broken.
@@ -1419,18 +1448,25 @@ final class SSHTerminalView: LocalProcessTerminalView {
         silence = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
-            isFillingSilence = true
+            let column = getTerminal().getCursorLocation().x
+            filledFrom = column
             // Cut off at the edge, not wrapped: one row is what `endSilence` clears.
-            feed(text: "\u{1b}[?7l\u{1b}[2m\(line)\u{1b}[0m\u{1b}[?7h")
+            fill("\u{1b}[?7l\u{1b}[2m\(line)\u{1b}[0m\u{1b}[?7h", from: column)
         }
     }
 
     func endSilence() {
         silence?.cancel()
         silence = nil
-        guard isFillingSilence else { return }
-        isFillingSilence = false
-        feed(text: "\r\u{1b}[2K")
+        guard let column = filledFrom else { return }
+        filledFrom = nil
+        fill("\r\u{1b}[2K", from: column)
+    }
+
+    /// Writes into the cursor's row if that is empty. After a prompt it is the row
+    /// below, and the cursor goes back to where the answer is typed.
+    private func fill(_ text: String, from column: Int) {
+        feed(text: column == 0 ? text : "\r\n\(text)\u{1b}[A\u{1b}[\(column + 1)G")
     }
 
     private func scheduleHighlight() {
@@ -1665,6 +1701,8 @@ final class SSHTerminalView: LocalProcessTerminalView {
 
     /// Return was sent to a live shell — see `FileBrowser.terminalMayHaveMoved`.
     var onReturnWhileRunning: (() -> Void)?
+    /// Whether the program is to get what was typed or pasted, asked before it does.
+    var acceptsInput: ((ArraySlice<UInt8>) -> Bool)?
     /// Keystrokes and snippets, without terminal replies or mouse reports.
     var onUserInput: ((ArraySlice<UInt8>) -> Void)?
     var onUserPaste: ((String) -> Void)?
@@ -1695,6 +1733,10 @@ final class SSHTerminalView: LocalProcessTerminalView {
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
         if process.running {
+            guard isReplying || acceptsInput?(data) != false else {
+                if isUserInput { bell(source: getTerminal()) }
+                return
+            }
             super.send(source: source, data: data)
             if data.contains(13), !isSendingPaste || !getTerminal().bracketedPasteMode {
                 onReturnWhileRunning?()
@@ -1722,7 +1764,7 @@ final class SSHTerminalView: LocalProcessTerminalView {
     /// Input broadcast from another pane: straight to the program, as if typed
     /// here, without being broadcast again.
     func receiveBroadcast(_ data: ArraySlice<UInt8>) {
-        guard process.running, !data.isEmpty else { return }
+        guard process.running, !data.isEmpty, acceptsInput?(data) != false else { return }
         scroll(toPosition: 1)
         process.send(data: data)
         if data.contains(13) { onReturnWhileRunning?() }

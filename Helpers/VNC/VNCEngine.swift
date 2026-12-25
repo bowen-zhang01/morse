@@ -170,6 +170,9 @@ final class VNCEngine: NSObject, VNCEngineProtocol, @unchecked Sendable {
             case 2: reason = "The VNC server refused the password."
             case 3: reason = "Apple Remote Desktop authentication needs a user name and password."
             case 4: reason = "The VNC server's certificate was not trusted."
+            // Before the password went out, and after.
+            case 5 where !requireTLS, 6 where !requireTLS:
+                reason = "The connection broke off during the VNC \(code == 5 ? "handshake" : "login"): \(detail)."
             default:
                 reason = "Could not complete the VNC handshake. \(detail)" + (requireTLS ? " Require TLS needs a VeNCrypt server with an X.509 certificate; plain VNC and anonymous TLS are refused." : " Check the server's authentication and transport settings.")
             }

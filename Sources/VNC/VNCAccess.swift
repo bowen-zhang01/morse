@@ -8,11 +8,17 @@ struct VNCOpeningLaunch: Equatable, Sendable {
     var plan: SSHLaunchPlan
     var command: String
     var readyText: String
+    /// How long the desktop is tried for once the way is open. Getting there took
+    /// somebody's password, and a poor network can be gone for a minute and a half.
+    var reachingTime: Duration = .seconds(120)
     /// How long the command may take to end once it was asked to.
-    var closingTime: Duration = .seconds(15)
+    var closingTime: Duration = .seconds(30)
     /// How long the port may go on answering after that. Hung up on, a command has
     /// its closing still to do.
     var checkingTime: Duration = .seconds(15)
+    /// How long to wait for a word from the port where silence says nothing: it
+    /// may be the network that is gone.
+    var silenceTime: Duration = .seconds(60)
     /// How long a command that was cut off while it was opening the way may need to
     /// get there after all.
     var settlingTime: Duration = .seconds(2)
@@ -109,6 +115,11 @@ final class VNCAccess {
     @ObservationIgnored let opening: VNCOpeningLaunch
     @ObservationIgnored private var search: OutputSearch
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The command has written nothing that can be seen since it was run, or since
+    /// Return was last sent to it.
+    @ObservationIgnored private(set) var owesAnswer = true
+    /// When something typed was last kept from the command.
+    @ObservationIgnored private var lastRefusal: ContinuousClock.Instant?
     /// Where this Mac was when the command was run.
     @ObservationIgnored private let origins: Task<Set<[UInt8]>, Never>
     @ObservationIgnored private let knock: Knock
@@ -135,6 +146,40 @@ final class VNCAccess {
     func watchForLogin(_ isSeen: @escaping @MainActor () -> Bool) {
         task = Task {
             while !Task.isCancelled, !isSeen() { try? await Task.sleep(for: .milliseconds(500)) }
+        }
+    }
+
+    /// Whether what somebody types may go to the command: only what it has asked
+    /// for. Where the line is slow and nothing moves, people type their password
+    /// again. By then the command no longer hides it, so it would stand on the
+    /// screen, and Return is what the command waits for to close the way again.
+    func accepts(_ input: ArraySlice<UInt8>) -> Bool {
+        // ⌃C is how to stop it, at any time.
+        if input.elementsEqual([3]) { return true }
+        guard phase != .open, !owesAnswer else {
+            lastRefusal = .now
+            return false
+        }
+        if input.contains(13) { returnWasSent() }
+        return true
+    }
+
+    /// Nothing more goes to the command before it has said something to that.
+    func returnWasSent() { owesAnswer = true }
+
+    /// The next piece of the output. The end of a line alone is what comes back at
+    /// once for a password, long before its answer.
+    func hears(_ output: ArraySlice<UInt8>) {
+        if owesAnswer, OutputSearch.showsText(output) { owesAnswer = false }
+    }
+
+    /// Returns when nobody has typed for a moment. What is still being typed is
+    /// not meant for the question that comes next, the desktop's login.
+    func untilNobodyTypes() async {
+        while !Task.isCancelled, let lastRefusal {
+            let rest = .seconds(1) - (ContinuousClock.now - lastRefusal)
+            guard rest > .zero else { return }
+            try? await Task.sleep(for: rest)
         }
     }
 
@@ -173,11 +218,11 @@ final class VNCAccess {
             if wasOpening, ending != .finished { try? await Task.sleep(for: opening.settlingTime) }
             // Stands still while this Mac sleeps, when no port has an answer.
             let clock = SuspendingClock()
-            let deadline = clock.now + opening.checkingTime
+            let start = clock.now
             var pause = Duration.milliseconds(250)
             var answer = await knock(host, port)
             while !Task.isCancelled, answer != .refused, !(silenceWillDo && answer.isSilent),
-                  clock.now + pause < deadline {
+                  clock.now + pause < start + (answer.isSilent ? opening.silenceTime : opening.checkingTime) {
                 try? await Task.sleep(for: pause)
                 pause = min(pause * 2, .seconds(2))
                 answer = await knock(host, port)
@@ -201,7 +246,7 @@ final class VNCAccess {
             case .refused:
                 .closed("\(place) is closed.")
             case .silent:
-                .closed("\(place) does not answer.")
+                .closed("Access is closed: port \(port) on \(host) does not answer.")
             }
             done(verdict)
         }
@@ -285,6 +330,31 @@ struct OutputSearch {
     private var rest: [UInt8] = []
 
     init(_ text: String) { self.text = Array(text.utf8) }
+
+    /// Whether there is anything in it to be seen, and not just the end of a line
+    /// or a color.
+    static func showsText(_ output: ArraySlice<UInt8>) -> Bool {
+        var rest = output
+        while let byte = rest.popFirst() {
+            guard byte == 0x1b else {
+                if byte > 0x20, byte != 0x7f { return true }
+                continue
+            }
+            switch rest.popFirst() {
+            case 0x5b: // [, a color or the cursor's place, up to a letter
+                while let next = rest.popFirst(), !(0x40...0x7e).contains(next) {}
+            case 0x5d: // ], a title, up to BEL or to ESC and one more
+                while let next = rest.popFirst(), next != 7 {
+                    if next == 0x1b { rest = rest.dropFirst(); break }
+                }
+            case let next? where (0x20...0x2f).contains(next): // a character set, by its name
+                rest = rest.dropFirst()
+            default:
+                break
+            }
+        }
+        return false
+    }
 
     mutating func finds(in output: ArraySlice<UInt8>) -> Bool {
         guard !text.isEmpty else { return false }

@@ -122,12 +122,14 @@
   SSH first**, in the VNC session's settings, takes a saved SSH session, a
   command such as `sudo /usr/local/bin/open-screen`, and the text it prints once
   the desktop can be reached. Connecting then runs it in the tab, where it can ask
-  for a password, and goes on to the desktop, directly and not over SSH. The
-  command stays running meanwhile. When you close the tab Morse presses Return in
-  it, waits for it to end, and checks that the port is closed; if there is any
-  doubt, the tab stays and a warning comes up. Quitting ends the command as well,
-  but checks nothing. Turning screen sharing off again is up to the command, both
-  when it ends and when it loses its terminal.
+  for a password, and goes on to the desktop, directly and not over SSH. If that
+  does not answer, Morse keeps trying for two minutes. The command stays running
+  meanwhile, and gets what you type only when it has asked for something; ⌃C
+  always reaches it. When you close the tab Morse presses Return in it, waits for
+  it to end, and checks that the port is closed; if there is any doubt, the tab
+  stays and a warning comes up. Quitting ends the command as well, but checks
+  nothing. Turning screen sharing off again is up to the command, both when it
+  ends and when it loses its terminal.
 - **Port forwarding.** Local, remote and SOCKS tunnels through every jump
   host on the way, started from a session's context menu on a connection of
   their own, with no terminal. Stop or start each one from the inspector.

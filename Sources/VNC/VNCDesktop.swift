@@ -91,6 +91,13 @@ final class VNCDesktop {
     @ObservationIgnored private var retries = 0
     @ObservationIgnored var reconnectDelays = Connection.reconnectDelays
     @ObservationIgnored private var didConnect = false
+    /// How long, and until when, the first connection is tried for. `nil` for a
+    /// desktop that is simply asked for again.
+    @ObservationIgnored private var patience: Duration?
+    @ObservationIgnored private var deadline: ContinuousClock.Instant?
+    @ObservationIgnored private var tries = 0
+    /// Before each new try, longer from one to the next.
+    @ObservationIgnored var pauses: [Duration] = [.seconds(1), .seconds(2), .seconds(5)]
     @ObservationIgnored private var connectedAt: TimeInterval?
     @ObservationIgnored var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Backoff time is not time spent connected. The tunnel owner checks this
@@ -121,9 +128,12 @@ final class VNCDesktop {
         let view = view
         hasKeyboard = { view.hasKeyboard }
     }
-    func start(_ launch: VNCLaunch, socket: @escaping @MainActor () async throws -> FileHandle) {
+    /// With `patience`, a desktop that does not answer at first is tried again for
+    /// that long before it counts as out of reach.
+    func start(_ launch: VNCLaunch, patience: Duration? = nil, socket: @escaping @MainActor () async throws -> FileHandle) {
         stop(keepLinuxFilesConfiguration: true)
         lastLaunch = launch
+        self.patience = patience; deadline = nil
         retries = 0; didConnect = false
         viewport.zoom = zoom
         openSocket = socket
@@ -131,7 +141,7 @@ final class VNCDesktop {
         if launch.password.isEmpty && !launch.options.allowNoAuth {
             askLogin(problem: nil)
         } else {
-            connect()
+            connectFirst()
         }
     }
     func stop(keepLinuxFilesConfiguration: Bool = false) {
@@ -174,12 +184,18 @@ final class VNCDesktop {
         launch.password = password
         lastLaunch = launch
         if save, let account = launch.passwordAccount { keychain.set(password, for: account) }
-        connect()
+        connectFirst()
     }
     func cancelLogin() {
         stop()
         phase = .ended("Connection cancelled.")
         onEnded?("Connection cancelled.")
+    }
+    /// Time spent at the login is not time spent waiting for an answer.
+    private func connectFirst() {
+        tries = 0
+        deadline = patience.map { .now + $0 }
+        connect()
     }
     private func connect() {
         guard let launch = lastLaunch, let open = openSocket else { return }
@@ -193,7 +209,7 @@ final class VNCDesktop {
         remoteCopyRevision = nil
         clipboardFocusState = nil
         engine?.close(); engine = nil
-        log?("Connecting to \(launch.host):\(launch.port) over VNC…")
+        if tries == 0 { log?("Connecting to \(launch.host):\(launch.port) over VNC…") }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -222,7 +238,7 @@ final class VNCDesktop {
                 made.onConnected = { [weak self] in
                     guard let self, current == attempt else { return }
                     phase = .showing
-                    didConnect = true; connectedAt = uptime()
+                    didConnect = true; connectedAt = uptime(); tries = 0
                     onConnected?()
                     startClipboard()
                     startFilesSSH()
@@ -267,19 +283,54 @@ final class VNCDesktop {
                     if fileCopy?.done == false { fileCopy?.error = "The connection closed before the files were copied." }
                     supportsResize = false
                     view.show(nil)
-                    if code == 2 || code == 3 {
+                    switch code {
+                    case 2, 3:
                         phase = .connecting
                         askLogin(problem: reason)
-                    } else {
-                        failed(reason, retry: code == 1)
+                    // The password was on its way. It may have been the wrong one,
+                    // and an account can be locked by too many of those: no try
+                    // without somebody's word.
+                    case 6 where patience != nil && !didConnect:
+                        phase = .connecting
+                        askLogin(problem: reason)
+                    case 5 where isPatient:
+                        tryAgain(after: reason)
+                    default:
+                        failed(reason, retry: code != 4)
                     }
                 }
                 made.connect(launch, socket: socket)
             } catch {
                 guard current == attempt else { return }
                 let reason = String(describing: error)
-                failed(reason, retry: true)
+                // "Refused" is an answer. It will not be another one a minute later.
+                if isPatient, (error as? RDPSocket.Failure) != .refused {
+                    tryAgain(after: reason)
+                } else {
+                    failed(reason, retry: true)
+                }
             }
+        }
+    }
+
+    /// Whether the desktop, which nobody has seen yet, is still to be waited for.
+    private var isPatient: Bool { !didConnect && deadline.map { $0 > .now } == true }
+
+    private func tryAgain(after reason: String) {
+        let limit = tries == 0 ? " for up to \(patience?.components.seconds ?? 0) s" : ""
+        log?("\(reason) Trying again\(limit)…")
+        phase = .connecting
+        connect(after: pauses[min(tries, pauses.count - 1)])
+        tries += 1
+    }
+
+    private func connect(after pause: Duration) {
+        let current = attempt
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: pause)
+            guard !Task.isCancelled, let self, current == attempt else { return }
+            reconnectTask = nil
+            connect()
         }
     }
 
@@ -293,13 +344,7 @@ final class VNCDesktop {
         retryMessage = "Connection lost. Reconnecting in \(delay) s (\(retries)/\(reconnectDelays.count))…"
         log?(retryMessage!)
         phase = .connecting
-        let current = attempt
-        reconnectTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self, current == attempt else { return }
-            reconnectTask = nil
-            connect()
-        }
+        connect(after: .seconds(delay))
     }
     private func check(_ pem: String, launch: VNCLaunch, current: Int,
                        reply: @escaping @Sendable (Bool) -> Void) async {

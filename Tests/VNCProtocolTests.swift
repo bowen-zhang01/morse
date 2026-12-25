@@ -8,6 +8,8 @@ import Testing
 final class VNCFakeServer: @unchecked Sendable {
     enum Scenario: Sendable, Equatable {
         case legacyNoAuth, rawFrame, oversized, cursorShapes, unsafeVeNCrypt, partialFrame
+        /// Before anything is asked, and once the password is there.
+        case hangsUp, hangsUpOnLogin
         case disabledEncoding(UInt32)
         case authenticationFailure(String)
     }
@@ -67,6 +69,15 @@ final class VNCFakeServer: @unchecked Sendable {
             do {
                 try write(Array((scenario == .legacyNoAuth ? "RFB 003.003\n" : "RFB 003.008\n").utf8))
                 _ = try read(12)
+                if scenario == .hangsUp { return }
+                if scenario == .hangsUpOnLogin {
+                    // VNC's own login: 16 bytes, and the same encrypted.
+                    try write([1, 2])
+                    _ = try read(1)
+                    try write([UInt8](repeating: 7, count: 16))
+                    _ = try read(16)
+                    return
+                }
                 if scenario == .legacyNoAuth {
                     try write([0, 0, 0, 1])
                 } else if scenario == .unsafeVeNCrypt {
@@ -291,6 +302,61 @@ struct VNCProtocolTests {
         await wait { ended }
         #expect(ended && connections == 3 && peers.count == 3)
         #expect(stableLosses == 1)
+    }
+    /// Getting to a desktop that a command opens takes some doing, so a network that
+    /// is gone for a moment is no reason to give up.
+    @Test func aDesktopThatWasHardToGetAtIsTriedAgain() async throws {
+        let desktop = VNCDesktop()
+        defer { desktop.stop() }
+        desktop.pauses = [.milliseconds(10)]
+        var lines: [String] = [], peers: [VNCFakeServer] = [], tries = 0, ended = false
+        desktop.log = { lines.append($0) }
+        desktop.onEnded = { _ in ended = true }
+        desktop.start(launch(allowNone: true), patience: .seconds(60)) {
+            tries += 1
+            if tries == 1 { throw RDPSocket.Failure.timedOut }
+            peers.append(try VNCFakeServer(tries == 2 ? .hangsUp : .rawFrame))
+            return peers.last!.socket
+        }
+        await wait { desktop.phase == .showing || ended }
+        #expect(desktop.phase == .showing && tries == 3 && !ended)
+        #expect(lines == ["Connecting to fake:5900 over VNC…",
+                          "Could not connect: no answer. Trying again for up to 60 s…",
+                          "The connection broke off during the VNC handshake: VNC server closed connection. Trying again…"])
+    }
+    @Test func patienceHasAnEndAndIsForThoseWhoSayNothing() async throws {
+        let refused = RDPSocket.Failure.refused, silent = RDPSocket.Failure.timedOut
+        for (failure, patience, isTriedAgain) in [(silent, Duration?.none, false), (silent, .milliseconds(300), true),
+                                                  (refused, .seconds(60), false)] {
+            let desktop = VNCDesktop()
+            defer { desktop.stop() }
+            desktop.pauses = [.milliseconds(50)]
+            var tries = 0, reason: String?
+            desktop.onEnded = { reason = $0 }
+            desktop.start(launch(allowNone: true), patience: patience) { tries += 1; throw failure }
+            await wait { reason != nil }
+            #expect(reason == failure.description && (tries > 1) == isTriedAgain, "\(failure), \(tries) tries")
+        }
+    }
+    /// It may have been the wrong one, and an account can be locked by too many.
+    @Test func aPasswordIsNotSentAgainUnasked() async throws {
+        let desktop = VNCDesktop()
+        defer { desktop.stop() }
+        desktop.pauses = [.milliseconds(10)]
+        var peers: [VNCFakeServer] = [], ended = false
+        desktop.onEnded = { _ in ended = true }
+        desktop.start(launch(allowNone: false), patience: .seconds(60)) {
+            peers.append(try VNCFakeServer(.hangsUpOnLogin))
+            return peers.last!.socket
+        }
+        for count in 1...2 {
+            await wait { desktop.loginQuestion != nil || ended }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(peers.count == count && !ended && desktop.phase == .connecting)
+            #expect(desktop.loginQuestion?.problem
+                == "The connection broke off during the VNC login: VNC server closed connection.")
+            if count == 1 { desktop.answerLogin(user: "", password: "another", save: false) }
+        }
     }
     @Test func legacyRFB33CannotBypassTheAuthenticationSetting() async throws {
         let peer = try VNCFakeServer(.legacyNoAuth)

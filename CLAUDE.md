@@ -437,7 +437,8 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
   It is meant to be safe first and convenient second:
   - It has a connection to itself (`SSHLaunchPlan.arguments(configPath:running:)`):
     `ControlMaster=no` and `ControlPath=none` are orders on the command line here,
-    since nothing of the app's needs to go over it.
+    since nothing of the app's needs to go over it. No reconnecting brings it back,
+    so it bears with three minutes of silence, twice as long as a shell's.
   - It runs only when a person asks for it, and in one tab. One that comes back at
     launch, or with its workspace, or is opened by `-sb-connect` over the user's own
     tree, only offers to run it, and so does one whose command is over. Just the
@@ -446,16 +447,30 @@ repository; the GPL-2.0-or-later license ships in `Resources/Licenses/`.
     key: what somebody was typing into a desktop as it ended arrives there.
   - The ready text counts from the login on. Before it, the server's banner could
     say the same.
+  - The desktop is tried for two minutes before the way is closed again
+    (`reachingTime`, `VNCDesktop.start(patience:)`): getting there took a password,
+    and a poor network can be gone for more than a minute. "Refused" is an answer
+    and is not waited out. Neither is a connection that breaks off once the
+    desktop's own password has left (6 from `tsv_error_code`; 5 is before that):
+    it may have been the wrong one, and too many of those can lock an account, so
+    the login comes up again.
+  - The command gets only what it has asked for (`VNCAccess.accepts`): nothing
+    between Return and its next visible word, and nothing but ⌃C while the way is
+    open. On a slow line people type their password again. By then the command
+    does not hide it any longer, and takes its Return for the word to close the
+    way. The desktop's login waits until nobody has typed for a second
+    (`untilNobodyTypes`), and `showWaiting` says whose answer is awaited.
   - Closing the tab sends Return and waits, in sight, then hangs up. Closing it once
     more hangs up at once, and so does deleting its workspace. Save & Reconnect
     closes what is open before it opens anything.
   - Neither the command's last words nor its exit code say that the way is closed,
     so the port has the last word (`VNCAccess.check`). What that is worth depends on
     how the command ended (`Ending`). Silence is a closed port behind a firewall,
-    but after a lost connection it may be a computer out of reach. "Refused" proves
-    nothing on another network, where the address may be another computer's
-    (`findOrigins`). And a command cut off before it was ready may get there after
-    all, so the port is looked at two seconds later.
+    but after a lost connection it may be a computer out of reach, or a network that
+    is back within the minute (`silenceTime`). "Refused" proves nothing on another
+    network, where the address may be another computer's (`findOrigins`). And a
+    command cut off before it was ready may get there after all, so the port is
+    looked at two seconds later.
   - While there is doubt the tab stays, in red, and Return does nothing in it. It
     may be out of sight, or gone with its workspace: hence the alert (`onLeftOpen`),
     which goes over any question that is up.
@@ -612,9 +627,10 @@ read from there, never stored on `Session`.
 - **Until ssh has reached the server** it prints nothing, however long that
   takes: a VPN that was idle may need half a minute. After two seconds the tab
   says whom it is connecting to (`SSHTerminalView.showWhileSilent`), in a line that
-  goes with ssh's first word. It is for the tabs whose terminal is ssh's: a shell,
-  or a command that opens a desktop. The others say "Opening a tunnel" or have no
-  terminal in sight.
+  goes with ssh's first word. After a prompt the line takes the row below, and the
+  cursor stays where the answer goes. It is for the tabs whose terminal is ssh's: a
+  shell, or a command that opens a desktop. The others say "Opening a tunnel" or
+  have no terminal in sight.
 - **Closed tabs** keep their output. Press Return to reconnect.
 - **Nothing stays connected** behind a closed tab, a closed window or an app
   that has quit. This fork's owner insists on it, so it comes before a clean
@@ -689,7 +705,7 @@ read from there, never stored on `Session`.
   worked is not retried — a wrong password would be tried for ever —
   nor a local shell, a tunnel connection or an RDP tab. `NetworkWatch`
   (`NWPathMonitor`) holds an attempt while there is no network, and
-  `ServerAliveCountMax=2` ends a connection gone quiet after a minute.
+  `ServerAliveCountMax=2` ends a connection gone quiet after ninety seconds.
   The lab test drops one by killing the server's session process
   (`kill -9 $PPID`): ssh then ends with 255, as with a network gone.
 - **A Telnet tab** (`SessionKind.telnet`, `Connection.startTelnet`) runs

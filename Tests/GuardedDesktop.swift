@@ -10,10 +10,12 @@ final class GuardedDesktop: @unchecked Sendable {
         case plain
         /// Asks for a password first, as `sudo` does: "swordfish".
         case password
+        /// Asks for one too, and is in no hurry then.
+        case sluggish
         case fails
         /// Says nothing, and is never done.
         case silent
-        /// Does not listen to Return.
+        /// Asks something on Return, again and again, and does not end.
         case stuck
         /// Ends and leaves the port open.
         case careless
@@ -27,6 +29,8 @@ final class GuardedDesktop: @unchecked Sendable {
     private let timer: any DispatchSourceTimer
     private var listener: (any DispatchSourceRead)?
     private var servers: [VNCFakeServer] = []
+    private var isSilent = false
+    private var crowd: [Int32] = []
 
     init(in parent: URL) throws {
         directory = parent.appendingPathComponent("guarded", isDirectory: true)
@@ -42,10 +46,11 @@ final class GuardedDesktop: @unchecked Sendable {
             trap 'exit 1' HUP INT TERM
             if [ "$1" = fails ]; then echo "Not allowed."; exit 1; fi
             if [ "$1" = silent ]; then while :; do sleep 0.1; done; fi
-            if [ "$1" = password ]; then
+            if [ "$1" = password ] || [ "$1" = sluggish ]; then
               stty -echo; printf 'Password:'; read -r secret; stty echo; echo
               [ "$secret" = swordfish ] || { echo "Sorry."; exit 1; }
             fi
+            if [ "$1" = sluggish ]; then sleep 2.5; fi
             case "$1" in
               careless) ;;
               slow) trap '(trap "" HUP; sleep 0.8; port close) >/dev/null 2>&1 & echo "$how" >> ended' EXIT ;;
@@ -53,7 +58,7 @@ final class GuardedDesktop: @unchecked Sendable {
             esac
             port open
             echo "Ready: Return ends it."
-            if [ "$1" = stuck ]; then while :; do sleep 0.1; done; fi
+            if [ "$1" = stuck ]; then while :; do read -r _ || sleep 0.1; printf 'Sure? '; done; fi
             read -r _ && how=return
             exit 0
             """#.write(to: directory.appendingPathComponent("command.sh"), atomically: true, encoding: .utf8)
@@ -70,6 +75,7 @@ final class GuardedDesktop: @unchecked Sendable {
 
     deinit {
         timer.cancel()
+        answer()
         listener?.cancel()
     }
 
@@ -91,13 +97,13 @@ final class GuardedDesktop: @unchecked Sendable {
         for request in ["open", "close"] {
             let file = directory.appendingPathComponent(request)
             guard (try? FileManager.default.removeItem(at: file)) != nil else { continue }
-            if request == "open" { open() } else { listener?.cancel(); listener = nil }
+            if request == "open" { open() } else { answer(); listener?.cancel(); listener = nil }
             FileManager.default.createFile(atPath: file.path + ".done", contents: nil)
         }
     }
 
     private func open() {
-        guard listener == nil, let (descriptor, _) = try? Self.listen(on: port) else { return }
+        guard listener == nil, let (descriptor, _) = try? Self.listen(on: port, room: isSilent ? 1 : 8) else { return }
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setEventHandler { [weak self] in
             let client = accept(descriptor, nil, nil)
@@ -105,23 +111,53 @@ final class GuardedDesktop: @unchecked Sendable {
             self?.servers.append(server)
         }
         source.setCancelHandler { close(descriptor) }
-        source.resume()
         listener = source
+        guard isSilent else { return source.resume() }
+        crowd = (0..<2).map { _ in
+            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+            var address = Self.address(of: port)
+            _ = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            return descriptor
+        }
     }
 
-    /// Any free port for 0. Those who connect are not let in before somebody asks.
-    static func listen(on port: Int) throws -> (descriptor: Int32, port: Int) {
-        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        var on: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+    /// The port is to be open and say nothing, as if the network had just gone,
+    /// until `speak`. The system leaves people without an answer where there is no
+    /// room for more to wait, and these see to that.
+    func keepSilent() { queue.sync { isSilent = true } }
+    func speak() { queue.sync { answer() } }
+
+    private func answer() {
+        guard isSilent else { return }
+        isSilent = false
+        listener?.resume()
+        crowd.forEach { close($0) }
+        crowd = []
+    }
+
+    private static func address(of port: Int) -> sockaddr_in {
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = in_port_t(port).bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        return address
+    }
+
+    /// Any free port for 0. Those who connect are not let in before somebody asks.
+    static func listen(on port: Int, room: Int32 = 8) throws -> (descriptor: Int32, port: Int) {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        var on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = address(of: port)
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
         let isListening = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, size) == 0 && Darwin.listen(descriptor, 8) == 0
+                bind(descriptor, $0, size) == 0 && Darwin.listen(descriptor, room) == 0
                     && getsockname(descriptor, $0, &size) == 0
             }
         }

@@ -32,9 +32,11 @@ changed.
 - A VNC session can run a command over SSH first, for a computer that keeps
   screen sharing off until you need it. The command runs in the tab and asks
   there for a password if it needs one; the desktop follows once it prints the
-  text you chose. Closing the tab ends the command, and the tab goes once the
-  port is seen to be closed. If there is any doubt, the tab stays and a warning
-  comes up.
+  text you chose, and is tried for two minutes if the network is gone just then.
+  The command gets only what it has asked for, so a password typed ahead neither
+  shows nor closes the way again. Closing the tab ends the command, and the tab
+  goes once the port is seen to be closed. If there is any doubt, the tab stays
+  and a warning comes up.
 - `scripts/build-local.sh` builds the app and its remote desktop engines with
   the Command Line Tools alone, without Xcode, and `scripts/test-local.sh` runs
   the tests the same way.
@@ -81,6 +83,9 @@ changed.
   without a word. The attempt now ends after a few seconds with ssh's reason for
   it. While any other server takes its time, the tab says whom it is connecting
   to.
+- A VNC connection that broke off while it was being set up, as on a poor network,
+  was put down to the server's settings. It now says that it broke off, and
+  whether that was before the login.
 - `ControlMaster no` in `~/.ssh/config` had no effect. Termstead shared every
   connection for its files, load and tunnels, and any program running as you
   could join one for a session or a tunnel of its own, without logging in. It

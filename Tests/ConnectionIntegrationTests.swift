@@ -1727,7 +1727,8 @@ final class ConnectionIntegrationTests {
         tab.start(VNCLaunch(session: session, password: ""),
                   opening: VNCOpeningLaunch(sessionName: "itest", plan: plan, command: computer.command(command),
                                             readyText: "Ready:", closingTime: closingTime, checkingTime: checkingTime,
-                                            settlingTime: .milliseconds(500)))
+                                            silenceTime: checkingTime, settlingTime: .milliseconds(500)))
+        tab.terminalView.bellMode = .off
         return (tab, store)
     }
 
@@ -1783,6 +1784,57 @@ final class ConnectionIntegrationTests {
         #expect(isGone(ssh) && serverConnections.isEmpty)
     }
 
+    /// On a slow line nothing moves after a password, and people type it again. The
+    /// command does not hide it any longer by then, and takes its Return for the
+    /// word to close the way.
+    @Test func whatIsTypedAheadGoesNowhere() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        let (tab, store) = try openDesktop(computer, .sluggish, asksForLogin: true)
+        defer { store.closeAll() }
+        // Nor before it asks for anything.
+        tab.terminalView.send(txt: "swordfish\r")
+        guard await expectScreen(tab, contains: "Password:") else { return }
+        tab.terminalView.send(txt: "swordfish\r")
+        tab.terminalView.sendPaste("swordfish\n")
+        tab.terminalView.receiveBroadcast(Array("swordfish\r".utf8)[...])
+        guard await expectScreen(tab, contains: "Waiting for “itest”…") else { return }
+        #expect(screen(tab).contains("Password:"))
+        // Somebody still types as the way opens. The login is not what that is for.
+        try await awaitCondition(timeout: 10) {
+            tab.terminalView.send(txt: "s")
+            return tab.access?.phase == .open
+        }
+        for _ in 0..<6 {
+            tab.terminalView.send(txt: "s")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(tab.vnc?.loginQuestion == nil)
+        }
+        tab.terminalView.send(txt: "\r")
+        try await awaitCondition(timeout: 5) { tab.vnc?.loginQuestion != nil }
+        #expect(tab.access?.phase == .open && computer.isOpen && computer.endings.isEmpty)
+        #expect(!["swordfish", "sss", "Waiting"].contains { screen(tab).contains($0) }, "\(screen(tab))")
+        // ⌃C still stops it.
+        tab.terminalView.send(txt: "\u{3}")
+        try await awaitCondition(timeout: 10) { !tab.state.isRunning }
+        #expect(computer.endings == ["hangup"] && !computer.isOpen && tab.vnc?.loginQuestion == nil)
+    }
+
+    /// A network that is gone just as the way opens may be back a minute later.
+    /// Until then the way stays open, or all would have to be done again.
+    @Test func aDesktopThatDoesNotAnswerIsTriedAgain() async throws {
+        try await startServer()
+        let computer = try GuardedDesktop(in: directory)
+        computer.keepSilent()
+        let (tab, store) = try openDesktop(computer, .plain)
+        defer { store.closeAll() }
+        guard await expectScreen(tab, contains: "Trying again for up to 120 s…", timeout: 25) else { return }
+        #expect(tab.access?.phase == .open && computer.isOpen && computer.endings.isEmpty)
+        computer.speak()
+        try await awaitCondition(timeout: 10) { tab.vnc?.phase == .showing }
+        #expect(logins == 1 && computer.desktops == 1)
+    }
+
     /// Return is a request. Hanging up is what no command can overlook.
     @Test func aCommandThatDoesNotEndIsHungUpOn() async throws {
         try await startServer()
@@ -1793,6 +1845,7 @@ final class ConnectionIntegrationTests {
         let ssh = tab.terminalView.process.shellPid
         store.close(tab.id)
         // Not while somebody types: it may have asked for a password again.
+        guard await expectScreen(tab, contains: "Sure?") else { return }
         for _ in 0..<5 {
             #expect(tab.mayAskForPassword)
             tab.terminalView.send(txt: "x")

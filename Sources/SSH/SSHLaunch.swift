@@ -80,8 +80,8 @@ struct SSHLaunchPlan: Equatable, Sendable {
     /// session instead (`SSHConfigImport.forwards`).
     ///
     /// `ServerAliveCountMax=2`: a connection gone quiet — a Mac woken from
-    /// sleep on another network — ends after a minute rather than ssh's
-    /// default ninety seconds, and the tab can reconnect.
+    /// sleep on another network — ends after ninety seconds rather than ssh's
+    /// default two minutes, and the tab can reconnect.
     ///
     /// `ForkAfterAuthentication=no`: a config that sends ssh to the background
     /// once it is logged in would leave it running there, out of the tab's reach.
@@ -102,14 +102,19 @@ struct SSHLaunchPlan: Equatable, Sendable {
     /// unlike a shell's it is not shared whatever the user's config says, nor
     /// does it join one that is. After `--` ssh takes nothing for an option of
     /// its own, however the command begins.
+    ///
+    /// It bears with a silent server for three minutes. No reconnecting brings the
+    /// command back, and once a network that was gone returns, TCP may let another
+    /// minute pass before it tries again.
     func arguments(configPath: String, running command: String) -> [String] {
-        Self.options(configPath: configPath)
+        Self.options(configPath: configPath, misses: 5)
             + ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "RemoteCommand=none",
                "-t", "--", target.alias, command]
     }
 
-    private static func options(configPath: String) -> [String] {
-        ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=2",
+    /// ssh gives up at the next interval after `misses` questions without an answer.
+    private static func options(configPath: String, misses: Int = 2) -> [String] {
+        ["-F", configPath, "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=\(misses)",
          "-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no"]
     }
 }

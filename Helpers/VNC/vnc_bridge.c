@@ -26,6 +26,7 @@ struct tsv_session {
     char *user, *password;
     char error[1024];
     bool view_only, clipboard, receive_clipboard, needs_user, certificate_rejected, resize_supported, dirty;
+    bool gave_secret; /* The password has left for the server, or its encrypted form. */
     uint8_t *display;
     int wake_descriptor;
     bool ready, handling_input;
@@ -55,7 +56,10 @@ static void setup_log(void) {
     (void)OSSL_PROVIDER_load(NULL, "default");
 }
 static tsv_session *owner(rfbClient *client) { return rfbClientGetClientData(client, &tag); }
-static char *password(rfbClient *client) { return strdup(owner(client)->password); }
+static char *password(rfbClient *client) {
+    owner(client)->gave_secret = true;
+    return strdup(owner(client)->password);
+}
 static rfbCredential *credential(rfbClient *client, int type) {
     tsv_session *s = owner(client);
     if (type == rfbCredentialTypeX509) return calloc(1, sizeof(rfbCredential));
@@ -65,6 +69,7 @@ static rfbCredential *credential(rfbClient *client, int type) {
     }
     rfbCredential *result = calloc(1, sizeof(*result));
     if (!result) return NULL;
+    s->gave_secret = true;
     result->userCredential.username = strdup(s->user);
     result->userCredential.password = strdup(s->password);
     return result;
@@ -396,12 +401,20 @@ void tsv_clipboard(tsv_session *s, const char *utf8, int utf8_length, const char
         SendClientCutText(s->client, (char *)latin1, latin1_length);
 }
 const char *tsv_error(tsv_session *s) { return s->error; }
+/* The library's last word where the line, or the server, was gone in the middle of
+   the handshake. */
+static bool broke_off(const char *error) {
+    return strstr(error, "timed out") || strstr(error, "closed connection") ||
+           strncmp(error, "read (", 6) == 0 || strncmp(error, "write", 5) == 0 ||
+           strstr(error, "HandleARDAuth: reading");
+}
 int tsv_error_code(tsv_session *s) {
     if (s->needs_user) return 3;
     if (s->certificate_rejected) return 4;
     return strcasestr(s->error, "authentication failed") ||
            strcasestr(s->error, "authentication failure") ||
-           strcasestr(s->error, "authentication or authorization failure") ? 2 : 1;
+           strcasestr(s->error, "authentication or authorization failure") ? 2 :
+           !broke_off(s->error) ? 1 : s->gave_secret ? 6 : 5;
 }
 void tsv_free(tsv_session *s) {
     if (!s) return;
