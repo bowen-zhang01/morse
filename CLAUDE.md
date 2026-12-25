@@ -60,6 +60,7 @@ Without Xcode, with the Command Line Tools and their macOS 26 SDK:
 ```sh
 scripts/build-local.sh release          # build/Morse.app, engines included
 scripts/test-local.sh                   # every suite; or name some
+QUIET=1 scripts/test-local.sh           # those without a window, while somebody uses the Mac
 ```
 
 `Package.swift` is behind both: SwiftPM compiles the app and the tests, and the
@@ -183,7 +184,9 @@ expect; `scripts/test-local.sh` does nothing else. In one process they all share
 the main actor, and the suites that draw windows and read their pixels hold it
 for seconds at a time in a debug build, so tests with short waits time out: 36
 of 751 in one such run here, and 42 of upstream's 743 before anything was
-changed.
+changed. But each process brings up the app's main window, so a full run takes the
+screen and the keyboard from whoever is at the Mac more than a hundred times. Use
+`QUIET=1` then, and leave the suites with windows for when nobody is.
 
 **A form is tested as a person uses it**, by the names of its controls:
 `WindowReader` puts a view in a window and reads, presses and types into what

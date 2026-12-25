@@ -4,6 +4,11 @@
 #
 #   scripts/test-local.sh                              everything, two minutes or so
 #   scripts/test-local.sh ThemeDefaultTests S3Tests    those suites
+#   QUIET=1 scripts/test-local.sh                      while somebody uses this Mac
+#
+# Every suite brings the app's main window up, more than a hundred times in a full
+# run, each time with the keyboard. QUIET leaves the app out, and with it the suites
+# that need it or a window of their own.
 #
 # JOBS is how many run at once (6 unless set). The copies of the app have bundle
 # ids of their own, so its real settings are left alone, and theirs are gone
@@ -63,12 +68,23 @@ run() { # <copy> <arguments…>
 
 rm -rf "$logs" "$work/taken"
 mkdir -p "$logs" "$work/taken"
-run 1 --list-tests > "$work/list" || true
+QUIET=1 run 1 --list-tests > "$work/list" || true
 # One entry per suite; per test for the suite that takes minutes by itself.
 entries="$(sed -nE -e 's/^TermsteadTests\.(ConnectionIntegrationTests\/[A-Za-z0-9_]+).*/\1/p' \
                    -e 's/^TermsteadTests\.([A-Za-z0-9_]+)\/.*/\1/p' "$work/list" | sort -u)"
 if [ $# -gt 0 ]; then
   entries="$(for name in "$@"; do grep -E "^$name(/|$)" <<< "$entries" || echo "no suite named $name" >&2; done)"
+fi
+if [ -n "${QUIET:-}" ]; then
+  left_out=""
+  loud="$(grep -lE 'WindowReader|NSWindow\(|NSPanel\(|orderFront|makeKey|NSAlert|NSApp\.' Tests/*.swift)"
+  for suite in $(cut -d/ -f1 <<< "$entries" | sort -u); do
+    file="$(grep -lE "(struct|class|enum|actor) $suite( |:|$)" Tests/*.swift | head -1)"
+    if grep -qxF "$file" <<< "$loud"; then
+      entries="$(grep -vE "^$suite(/|$)" <<< "$entries" || true)"
+      left_out+=" $suite"
+    fi
+  done
 fi
 # The slow ones first, as the last run timed them, so that none is left for the
 # end alone. New ones go before all.
@@ -104,6 +120,7 @@ failed="$(cat "$logs"/*.log | grep -E '^✘ Test .* failed after' | grep -v '^�
 echo "$(( $(count '^✔ Test ') - $(count '^✔ Test (run with|case)') )) passed," \
      "$(count '^[^ ]+ Test .* skipped') skipped," \
      "$(grep -c . <<< "$failed" || true) failed in ${SECONDS} s"
+if [ -n "${left_out:-}" ]; then echo "left out, as they need a window:$left_out"; fi
 if [ -n "$failed" ]; then
   echo "$failed"
   grep -hE "recorded an issue" "$logs"/*.log || true
