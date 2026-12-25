@@ -3,7 +3,9 @@ import SwiftUI
 import Testing
 @testable import Termstead
 
-@MainActor
+/// One at a time: two windows that ask at once get in each other's way, and the app
+/// has but one that does.
+@MainActor @Suite(.serialized)
 struct CloseConfirmationTests {
     /// A connection that was never started still counts as running — which is
     /// the state a live ssh tab is in.

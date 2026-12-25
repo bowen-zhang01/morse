@@ -585,7 +585,8 @@ final class ConnectionIntegrationTests {
                              auth: .key, keyPath: "")
         var behind = nobody
         behind.host = "192.0.2.7"
-        behind.jumps = [JumpHost(host: "termstead-test-nobody")]
+        // Under `.local` too: a proxy's DNS may have an address for any other name.
+        behind.jumps = [JumpHost(host: "termstead-test-nobody.local")]
         let shells = try [nobody, behind].map { session in
             let tab = Connection(sessionID: session.id, title: session.id, address: "", keyDescription: "", keychain: keychain)
             tab.start(try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true))
