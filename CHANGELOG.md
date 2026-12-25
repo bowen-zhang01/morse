@@ -76,6 +76,11 @@ changed.
 
 ### Fixed
 
+- A server that nobody on the network answers for left an empty tab, for good: on
+  macOS 27 ssh waits for a `.local` name, or a mistyped one, without end and
+  without a word. The attempt now ends after a few seconds with ssh's reason for
+  it. While any other server takes its time, the tab says whom it is connecting
+  to.
 - `ControlMaster no` in `~/.ssh/config` had no effect. Termstead shared every
   connection for its files, load and tunnels, and any program running as you
   could join one for a session or a tunnel of its own, without logging in. It

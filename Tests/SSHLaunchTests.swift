@@ -311,6 +311,12 @@ struct SSHLaunchTests {
 struct SSHConfigAcceptedByOpenSSHTests {
     /// - Parameter host: `nil` for the target, as the terminal's ssh has it.
     private func resolve(_ plan: SSHLaunchPlan, host: String?) throws -> [String: String] {
+        try resolve(plan) { file in
+            host.map { ["-F", file, $0] } ?? plan.arguments(configPath: file, controlPath: "/tmp/sb-1/cm")
+        }
+    }
+
+    private func resolve(_ plan: SSHLaunchPlan, arguments: (_ configPath: String) -> [String]) throws -> [String: String] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("termstead-g-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -319,8 +325,7 @@ struct SSHConfigAcceptedByOpenSSHTests {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: SSHLaunch.executable)
-        process.arguments = ["-G"] + (host.map { ["-F", file.path, $0] }
-            ?? plan.arguments(configPath: file.path, controlPath: "/tmp/sb-1/cm"))
+        process.arguments = ["-G"] + arguments(file.path)
         let out = Pipe()
         process.standardOutput = out
         process.standardError = Pipe()
@@ -364,7 +369,7 @@ struct SSHConfigAcceptedByOpenSSHTests {
     @Test func noSSHStaysInTheBackground() throws {
         var plan = try SSHLaunch.plan(for: Session(id: "db", user: "me", host: "db", port: 22, icon: .server,
                                                    auth: .key, keyPath: "",
-                                                   jumps: [JumpHost(host: "bastion", auth: .key, keyPath: "")]),
+                                                   jumps: [JumpHost(host: "bastion.example.com", auth: .key, keyPath: "")]),
                                       sessions: [:])
         plan.config += """
 
@@ -395,12 +400,35 @@ struct SSHConfigAcceptedByOpenSSHTests {
             .write(to: user, atomically: true, encoding: .utf8)
         var plan = try SSHLaunch.plan(for: Session(id: "db", user: "me", host: "db", port: 22, icon: .server,
                                                    auth: .key, keyPath: "",
-                                                   jumps: [JumpHost(host: "dmz", auth: .key, keyPath: "")]),
+                                                   jumps: [JumpHost(host: "dmz.example.com", auth: .key, keyPath: "")]),
                                       sessions: [:])
         plan.config = plan.config.replacingOccurrences(of: "Include ~/.ssh/config", with: "Include \(user.path)")
         #expect(plan.config.contains(user.path))
         #expect(try resolve(plan, host: nil)["controlmaster"] == expected)
-        #expect(try resolve(plan, host: "dmz")["controlmaster"] == "false")
+        #expect(try resolve(plan, host: "dmz.example.com")["controlmaster"] == "false")
+    }
+
+    /// A rule about CNAMEs has ssh look a name up before it connects. It is for names
+    /// that the local network is asked for, and gives way to one of the user's.
+    @Test(arguments: [("localhost", nil, "!*:!*"), ("127.0.0.1", nil, "none"), ("localhost", "*.a:*.b", "*.a:*.b")]
+          as [(String, String?, String)])
+    func namesOfTheLocalNetworkAreLookedUpFirst(host: String, rule: String?, expected: String) throws {
+        var plan = try SSHLaunch.plan(forAddress: host)
+        if let rule {
+            plan.config = plan.config.replacingOccurrences(
+                of: "\nHost *\n", with: "\nHost *\n  CanonicalizePermittedCNAMEs \(rule)\n")
+        }
+        #expect(try resolve(plan, host: nil)["canonicalizepermittedcnames"] == expected)
+    }
+
+    /// What joins a connection needs no address, and is not to fail for want of one
+    /// when the network does not answer for the server's name just then.
+    @Test func whatJoinsAConnectionLooksNothingUp() throws {
+        let plan = try SSHLaunch.plan(forAddress: "termstead-test-nobody.local")
+        let joining = try resolve(plan) {
+            SFTPClient(configPath: $0, controlPath: "/tmp/sb-1/cm", alias: plan.target.alias).shellArguments("true")
+        }
+        #expect(joining["hostname"] == "termstead-test-nobody.local")
     }
 }
 

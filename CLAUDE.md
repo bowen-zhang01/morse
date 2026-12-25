@@ -606,6 +606,12 @@ read from there, never stored on `Session`.
   terminal as usual.
 - **Host keys** are ssh's business: the first connection to a server asks yes/no
   in the terminal, against the real `known_hosts`.
+- **Until ssh has reached the server** it prints nothing, however long that
+  takes: a VPN that was idle may need half a minute. After two seconds the tab
+  says whom it is connecting to (`SSHTerminalView.showWhileSilent`), in a line that
+  goes with ssh's first word. It is for the tabs whose terminal is ssh's: a shell,
+  or a command that opens a desktop. The others say "Opening a tunnel" or have no
+  terminal in sight.
 - **Closed tabs** keep their output. Press Return to reconnect.
 - **Nothing stays connected** behind a closed tab, a closed window or an app
   that has quit. This fork's owner insists on it, so it comes before a clean
@@ -1516,6 +1522,25 @@ These have each cost real time. They are not hypothetical.
   alias must stay the `Host` name; `user`/`port` are copied from `ssh -G`
   because Termstead's own block comes first and would override them. An empty
   key path means "let ssh choose".
+- **Apple's ssh waits for ever for a name that nobody has.** As of macOS 27 it
+  connects with Network.framework (`OpenSSH.nw_connection` in a `sample`). That
+  takes DNS's "no such name" for an answer. A `.local` name or a single word is
+  asked for on the local network, where nobody says anything, and it goes on
+  waiting for somebody to turn up. There is no message and no end to it. So the
+  generated config ends with a rule about CNAMEs, for such names alone and for no
+  CNAME at all: where there is a rule, ssh calls `getaddrinfo` first, which gives
+  up after 5 seconds, or 30 where DNS is asked too and is silent.
+  - ssh then tries a server's addresses one after the other, as it does elsewhere;
+    Network.framework tries IPv6 and IPv4 side by side. Hence for these names only.
+  - Whatever reads that config looks the name up, `ssh -G` too, and fails where
+    nobody has it. A test that asks `ssh -G` about a jump host gives it a name
+    with a dot. A client that only joins a connection must not fail for that, so
+    it says `none` (`SFTPClient.sharedOptions`).
+  - `ConnectTimeout` would end the wait too. But ssh counts the time that somebody
+    takes to answer a jump host's questions as well, and an idle VPN's.
+  - `ssh -G` a moment later may show another address than a running ssh is after: a
+    `Match exec` that tries which way is open runs anew. What ssh did is in the
+    system's log, under the process `ssh` and the subsystem `com.apple.network`.
 - **The Files page rides the terminal's connection.** The terminal's ssh gets
   its `ControlPath` on the command line, since `-o` is not passed on to
   `ProxyJump` hops, and `ControlMaster auto` from the end of the generated

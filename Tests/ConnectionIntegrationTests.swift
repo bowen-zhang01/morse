@@ -559,6 +559,54 @@ final class ConnectionIntegrationTests {
         }
     }
 
+    // MARK: - Nobody answers
+
+    /// ssh says nothing until it has reached its server, however long that takes.
+    @Test func aTabSaysWhomItIsWaitingFor() async throws {
+        try await startServer()
+        let plan = try testConfig(SSHLaunch.plan(for: directSession(), sessions: [:]), batch: true, userConfig: """
+            Host *
+              ProxyCommand /bin/sh -c 'sleep 3; exec nc %h %p'
+            """)
+        let connection = Connection(sessionID: "itest", title: "itest", address: "", keyDescription: "", keychain: keychain)
+        connection.start(plan)
+        defer { connection.close() }
+        guard await expectScreen(connection, contains: "Connecting to 127.0.0.1…") else { return }
+        #expect(!connection.isLoggedIn)
+        guard await run("echo TERMSTEAD_$((6*7))_OK", in: connection, until: "TERMSTEAD_42_OK") else { return }
+        #expect(!screen(connection).contains("Connecting to"))
+    }
+
+    /// The local network has no answer to a name that nobody has, and Apple's ssh
+    /// went on waiting for one: to a server, to a jump host, and to where a command
+    /// was to open a desktop.
+    @Test func aNameThatNobodyHasEndsTheAttempt() async throws {
+        let nobody = Session(id: "itest", user: "me", host: "termstead-test-nobody.local", port: 22, icon: .server,
+                             auth: .key, keyPath: "")
+        var behind = nobody
+        behind.host = "192.0.2.7"
+        behind.jumps = [JumpHost(host: "termstead-test-nobody")]
+        let shells = try [nobody, behind].map { session in
+            let tab = Connection(sessionID: session.id, title: session.id, address: "", keyDescription: "", keychain: keychain)
+            tab.start(try testConfig(SSHLaunch.plan(for: session, sessions: [:]), batch: true))
+            return tab
+        }
+        defer { shells.forEach { $0.close() } }
+        let (desktop, store) = try openDesktop(GuardedDesktop(in: directory), .plain, on: nobody)
+        defer { store.closeAll() }
+
+        // The system may take half a minute where DNS is asked too, and does not answer.
+        for tab in shells {
+            guard await expectScreen(tab, contains: "Press Return to reconnect", timeout: 45) else { return }
+        }
+        guard await expectScreen(desktop, contains: "Press Return to run this on “itest”: ", timeout: 45) else { return }
+        for tab in shells + [desktop] {
+            #expect(tab.state == .exited(code: 255))
+            #expect(screen(tab).contains("Could not resolve hostname termstead-test-nobody"), "\(screen(tab))")
+            #expect(!screen(tab).contains("Connecting to"))
+        }
+    }
+
     // MARK: - ControlMaster no
 
     /// Whether a program that has found the tab's control socket gets a session,
@@ -1654,16 +1702,17 @@ final class ConnectionIntegrationTests {
     // MARK: - A desktop that a command opens
 
     /// A tab for the desktop of `computer`, whose command runs on the test's own
-    /// server. The user's config does what it can to have the connection shared
-    /// and other things run on it.
-    private func openDesktop(_ computer: GuardedDesktop, _ command: GuardedDesktop.Command, asksForLogin: Bool = false,
+    /// server, unless told of another. The user's config does what it can to have
+    /// the connection shared and other things run on it.
+    private func openDesktop(_ computer: GuardedDesktop, _ command: GuardedDesktop.Command, on server: Session? = nil,
+                             asksForLogin: Bool = false,
                              closingTime: Duration = .seconds(10), checkingTime: Duration = .seconds(3)) throws
         -> (Connection, ConnectionStore) {
         var session = Session(id: "guarded", user: "", host: "127.0.0.1", port: computer.port, icon: .monitor, auth: .password)
         session.kind = .vnc
         session.vnc.allowNoAuth = !asksForLogin
         session.vnc.opening = VNCOpening(sshSessionID: UUID(), command: computer.command(command), readyText: "Ready:")
-        let plan = try testConfig(SSHLaunch.plan(for: directSession(), sessions: [:]), batch: true, userConfig: """
+        let plan = try testConfig(SSHLaunch.plan(for: server ?? directSession(), sessions: [:]), batch: true, userConfig: """
             Host 127.0.0.1
               ControlMaster auto
               ControlPath \(path("shared"))

@@ -479,10 +479,22 @@ enum SSHLaunch {
         lines.append("  Include ~/.ssh/config")
         lines.append("  Include /etc/ssh/ssh_config")
         lines.append("")
-        // ssh takes the first value it finds, so this is what holds unless the
+        // ssh takes the first value it finds, so the rest is what holds unless the
         // user's config says otherwise.
         lines.append("Host \(alias)")
         lines.append("  ControlMaster auto")
+        // Names that are asked for on the local network, where silence is all the
+        // answer there is to one that nobody has. Apple's ssh, as of macOS 27, leaves
+        // the lookup to its connection, which then waits without end and without a
+        // word. Where there is a rule about CNAMEs, ssh asks the system beforehand:
+        // that gives up after five seconds, and ssh says so. This rule is for no name
+        // at all, so nothing else comes of it, and names that are for a proxy to look
+        // up are left to the proxy.
+        for names in ["Match host *.local", "Match !host *.*"] {
+            lines.append("")
+            lines.append(names)
+            lines.append("  CanonicalizePermittedCNAMEs !*:!*")
+        }
         lines.append("")
 
         return SSHLaunchPlan(hops: Array(all.dropLast()), target: all[all.count - 1],

@@ -550,6 +550,7 @@ final class Connection: Identifiable {
                                       environment: environment,
                                       execName: "ssh")
         }
+        if hasSession, let host = plan?.target.host { terminalView.showWhileSilent("Connecting to \(host)…") }
         watchForExit(of: terminalView.process.shellPid)
         watchForLogin(in: directory)
     }
@@ -897,6 +898,7 @@ final class Connection: Identifiable {
 
     /// Ends the tab's process without waiting for it, or for word of its end.
     private func endProcess() {
+        terminalView.endSilence()
         // Watched means started and not collected yet, whatever SwiftTerm says:
         // to it a process is over once the terminal has no more to read.
         let process = exitWatch == nil ? 0 : terminalView.process.shellPid
@@ -1120,6 +1122,7 @@ final class Connection: Identifiable {
 
     fileprivate func processEnded(exitCode: Int32?, isHungUp: Bool = false) {
         guard state.isRunning, access?.phase != .checking else { return }
+        terminalView.endSilence()
         exitWatch?.cancel()
         exitWatch = nil
         guard let access else { return ended(exitCode: exitCode) }
@@ -1400,9 +1403,34 @@ final class SSHTerminalView: LocalProcessTerminalView {
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
         let slice = channelRequests?.withoutRefusals(slice) ?? slice
+        if !slice.isEmpty { endSilence() }
         super.dataReceived(slice: slice)
         onOutput?(slice)
         scheduleHighlight()
+    }
+
+    private var silence: Task<Void, Never>?
+    private var isFillingSilence = false
+
+    /// Shows `line` if there is no output for a while, and until there is. ssh prints
+    /// nothing before it has reached the server, and an empty tab looks broken.
+    func showWhileSilent(_ line: String, after delay: Duration = .seconds(2)) {
+        endSilence()
+        silence = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            isFillingSilence = true
+            // Cut off at the edge, not wrapped: one row is what `endSilence` clears.
+            feed(text: "\u{1b}[?7l\u{1b}[2m\(line)\u{1b}[0m\u{1b}[?7h")
+        }
+    }
+
+    func endSilence() {
+        silence?.cancel()
+        silence = nil
+        guard isFillingSilence else { return }
+        isFillingSilence = false
+        feed(text: "\r\u{1b}[2K")
     }
 
     private func scheduleHighlight() {

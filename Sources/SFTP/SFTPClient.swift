@@ -56,7 +56,10 @@ struct SFTPClient: Equatable, Sendable {
          "-o", "BatchMode=yes", "-o", "RemoteCommand=none", "-o", "RequestTTY=no",
          // A user's config may name tunnels; a client joining the master
          // would ask it for them again.
-         "-o", "ClearAllForwardings=yes"]
+         "-o", "ClearAllForwardings=yes",
+         // With a rule there (see `SSHLaunch.assemble`) ssh would look the server's
+         // name up before it joins, and not join if nobody answers for it just then.
+         "-o", "CanonicalizePermittedCNAMEs=none"]
             // Reuse the socket or fail if it disappears during an operation.
             + (usesOnlySFTP || requiresMaster ? ["-o", "ProxyCommand=/usr/bin/false"] : [])
     }

@@ -56,6 +56,35 @@ struct TerminalBehaviourTests {
         #expect(layer.animation(forKey: "opacity") != nil)
     }
 
+    /// ssh is silent until it has reached its server, and an empty tab looks broken.
+    @Test func aSilenceIsFilledUntilThereIsOutput() async throws {
+        let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let terminal = view.getTerminal()
+        func rows() -> [String] {
+            (0..<terminal.rows).compactMap { terminal.getLine(row: $0)?.translateToString(trimRight: true) }
+                .filter { !$0.isEmpty }
+        }
+        func fill() async throws {
+            view.showWhileSilent(String(repeating: "waiting ", count: 40), after: .milliseconds(20))
+            for _ in 0..<100 where rows().count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        view.showWhileSilent("too late", after: .milliseconds(50))
+        view.dataReceived(slice: Array("Welcome\r\n".utf8)[...])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rows() == ["Welcome"])
+
+        // It takes one row, however long it is, and leaves nothing behind.
+        try await fill()
+        #expect(rows().count == 2 && rows().last?.hasPrefix("waiting waiting") == true)
+        view.endSilence()
+        #expect(rows() == ["Welcome"])
+        try await fill()
+        #expect(rows().count == 2)
+        let long = String(repeating: "x", count: terminal.cols + 1)
+        view.dataReceived(slice: Array(long.utf8)[...])
+        #expect(rows() == ["Welcome", String(long.dropLast()), "x"], "output wraps as it did before")
+    }
+
     @Test func scrollingDownMovesEntireRowsInTheAlternateScreen() {
         let view = SSHTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
         let terminal = view.getTerminal()
